@@ -29,7 +29,7 @@ Run offline tests with `.\.venv\Scripts\python.exe -m unittest discover -s tests
 
 - **Multimodal input** — The browser converts photos to JPEG with a maximum long side of 2,000 pixels. PDFs upload unchanged. FastAPI renders PDF pages and prepares JPEGs. `gemma-4-26b-a4b-it` transcribes each page, with up to three requests in parallel and page order preserved.
 - **Long context** — `gemma-4-31b-it` reviews all numbered transcripts together with a checklist for the agreement type. It can flag conflicting terms across pages. The server keeps a contradiction flag only when matching quotes survive on at least two pages.
-- **Structured output** — The audit requests JSON with a response schema and includes the schema in the prompt. If the schema configuration is rejected, the server can fall back to prompt-only formatting. Pydantic validates the report, with one correction attempt for invalid JSON or schema errors. The server drops quotes that fail a normalized substring check on the cited transcript and removes findings left without evidence.
+- **Structured output** — The audit requests JSON with a response schema and includes the schema in the prompt. On a 400 or 504 with the JSON schema, the server retries in JSON mode with the schema in the prompt only. Pydantic validates the report, with one correction attempt for invalid JSON or schema errors. The server drops quotes that fail a normalized substring check on the cited transcript and removes findings left without evidence.
 - **Function calling** — `gemma-4-26b-a4b-it` can select one tool in AUTO mode for a question or ask for clarification. Live manual actions request the selected tool in ANY mode and compare validated arguments with the form. Python calculates costs, formats redlines, drafts email or creates an ICS file. Requested Hindi or Gujarati email translations use the same 26B model. Reminders require a matching confirmed date. No email is sent or calendar event scheduled automatically.
 
 ## Early-exit example
@@ -45,5 +45,9 @@ Rent compounds after each 12 months. Blank months stayed means the full term. Ea
 Upload up to 20 pages and 12 MB total after browser processing. Use unlocked PDFs or browser-readable JPEG, PNG or WebP photos. The server rejects individual input images above 40 megapixels. Transcription can miss text, and matching a quote to a transcript cannot establish that the original was read correctly. The review score is a heuristic.
 
 `POST /api/audit` returns a `stages` array with stage names, model IDs and elapsed seconds. The UI uses `POST /api/audit-stream` for progress and shows the same timings on live reports. Transcription includes server page preparation. Agreement review includes report validation and quote checks. Browser preparation and upload time are separate.
+
+All calls use minimal thinking. Transcription shares a 300-second budget across pages. Review has 240 seconds including validation repairs. Tool selection and translation each have 120 seconds. Transient failures get up to six attempts per generation with jittered exponential backoff. Transcription and review switch to the other Gemma 4 model after three attempts or half the available time. Completed stages identify the answering models.
+
+Each server process keeps up to 128 successful page transcripts in memory by image hash. The browser stores the last successful live report, including extracted text, in localStorage until replaced or site data is cleared. Samples and failed audits leave it unchanged.
 
 For a single-origin deployment, serve FastAPI with the built `dist` directory. A separate static frontend needs to proxy `/api/*` to FastAPI and support streaming for live progress.
