@@ -2,7 +2,9 @@ import React,{useState} from "react";
 import {createRoot} from "react-dom/client";
 import {sample} from "./sample";
 import {Board} from "./board";
-import {ExitSlider} from "./exit";
+import {ExitSlider,exitCost,rupees} from "./exit";
+import {Home} from "./home";
+import {Balance,Listen,Message,Rehearse,parties} from "./talk";
 import "@fontsource-variable/anek-latin/standard.css";
 import "@fontsource-variable/anek-gujarati/wght.css";
 import "@fontsource-variable/anek-devanagari/wght.css";
@@ -94,7 +96,7 @@ function App(){
    L(saved.lang);K(saved.kind);show({...saved,restored:true},false);
  }
  const [progress,setProgress]=useState(null);
- const [files,setFiles]=useState([]),[lang,L]=useState("English"),[kind,K]=useState("Rental"),[report,R]=useState(null),[demo,D]=useState(false),[busy,B]=useState(false),[err,E]=useState(""),[filter,F]=useState("All"),[pick,P]=useState(0),[tool,T]=useState(""),[out,O]=useState("");
+ const [files,setFiles]=useState([]),[lang,L]=useState("English"),[kind,K]=useState("Rental"),[report,R]=useState(null),[demo,D]=useState(false),[busy,B]=useState(false),[err,E]=useState(""),[filter,F]=useState("All"),[pick,P]=useState(0),[asks,setAsks]=useState([]),[visit,setVisit]=useState(0),[tool,T]=useState(""),[out,O]=useState("");
  const [fields,S]=useState({});
  const [question,setQuestion]=useState(""),[date,setDate]=useState(""),[call,setCall]=useState(null);
  async function ask(e){
@@ -108,7 +110,7 @@ function App(){
  const resultName=call?.name??actions[tool];
  const calendar=resultName==="create_deadline_alert";
  function add(list){if(busy)return;const added=Array.from(list);setFiles(old=>[...old,...added]);E("")}
- function show(report,isDemo){setQuestion("");setDate("");setCall(null);R(report);D(isDemo);F("All");P(report?Math.max(0,report.clauses.findIndex(c=>c.contradiction)):0);T("");O("");E("");window.scrollTo(0,0)}
+ function show(report,isDemo){setAsks([]);setVisit(n=>n+1);setQuestion("");setDate("");setCall(null);R(report);D(isDemo);F("All");P(report?Math.max(0,report.clauses.findIndex(c=>c.contradiction)):0);T("");O("");E("");window.scrollTo(0,0)}
  async function audit(){
    B(true);E("");
    try{
@@ -139,41 +141,42 @@ function App(){
  const count=level=>report.clauses.filter(c=>c.risk_level===level).length;
  const conflicts=report?.clauses.filter(c=>c.contradiction).length;
  const c=report?.clauses[pick];
+ const deal=demo||!report?.kind?"Rental":report.kind;
+ const speak=demo?report?.lang:report?.lang??lang;
+ function toggleAsk(i){
+   const adding=!asks.includes(i);
+   setAsks(adding?[...asks,i]:asks.filter(x=>x!==i));
+   if(adding&&report.clauses[i].contradiction)document.querySelector(".board")?.scrollIntoView({behavior:"smooth",block:"center"});
+ }
+ const settled=asks.filter(i=>report?.clauses[i]?.contradiction).length;
  const order=report?report.clauses.map((c,i)=>[c,i]).filter(([c])=>filter==="All"||filter===c.risk_level).sort(([a],[b])=>b.contradiction-a.contradiction||levels.indexOf(a.risk_level)-levels.indexOf(b.risk_level)):[];
  const hero=React.useMemo(()=>sample("English"),[]);
- const header=<header><button className="brand" disabled={busy} onClick={()=>show(null,false)}>Clause<svg viewBox="0 0 34 14" aria-hidden="true"><path d="M3 5C12 15 22 15 31 5"/><circle cx="3" cy="5" r="3"/><circle cx="31" cy="5" r="3"/></svg>Lens</button>{report&&<button onClick={()=>show(null,false)} disabled={busy}>Check another</button>}</header>;
+ const header=<header><button className="brand" disabled={busy} onClick={()=>show(null,false)}>Clause<svg viewBox="0 0 34 14" aria-hidden="true"><path d="M3 5C12 15 22 15 31 5"/><circle cx="3" cy="5" r="3"/><circle cx="31" cy="5" r="3"/></svg>Lens</button>{report?<button onClick={()=>show(null,false)} disabled={busy}>{demo?"Check my own":"Check another"}</button>:!progress&&<nav className="top"><a href="#how">How it works</a><a href="#check">Check mine</a></nav>}</header>;
  const problem=err&&<div className="error" role="alert">{err}</div>;
 
  if(progress)return <>{header}<main className="working" aria-busy="true">
    <h1>{progress.active==="Agreement review"?"Comparing every clause with every other clause":progress.active==="Transcription"?"Reading your pages":progress.active}</h1>
-   <p>{progress.active==="Agreement review"?"Each box is a clause Gemma found on your page.":"This usually takes one to two minutes. Keep this tab open."}</p>
+   <p>{progress.active==="Agreement review"?"Each box is a clause Gemma found on your page.":"This usually takes one to two minutes. If Gemma’s servers are busy, ClauseLens keeps trying on its own. Keep this tab open."}</p>
    {progress.page_images&&<Board images={progress.page_images} pages={progress.page_images.map(()=>"")} regions={progress.page_regions} reading/>}
    <Stages data={progress}/></main></>;
 
- if(!report)return <>{header}<main className="start">
-   <section className="intro"><div>
-     <h1>Page 1 promises. Page 2 takes it back.</h1>
-     <p className="lead">Photograph your rent agreement, offer letter or loan. ClauseLens ties together the clauses that contradict each other and shows what they could cost you.</p>
-     <div className="drop" onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();add(e.dataTransfer.files)}}>
-       <div className="row"><label className="pick primary">Take photo<input type="file" accept="image/*" capture="environment" onChange={e=>{add(e.target.files);e.target.value=""}}/></label><label className="pick">Choose files<input type="file" multiple accept="application/pdf,image/png,image/jpeg,image/webp" onChange={e=>{add(e.target.files);e.target.value=""}}/></label></div>
-       <p className="quiet">Add pages in reading order. PDF or photos, up to 20 pages and 12 MB.</p>
-       {files.length>0&&<ol className="files">{files.map((f,i)=><li key={i}><span>{f.name}</span><button disabled={busy} aria-label={"Remove "+f.name} onClick={()=>setFiles(files.filter((_,j)=>j!==i))}>Remove</button></li>)}</ol>}
-       <div className="row"><label>Agreement<select disabled={busy} value={kind} onChange={e=>K(e.target.value)}>{["Rental","Offer letter","Loan"].map(option)}</select></label><label>Explain in<select disabled={busy} value={lang} onChange={e=>L(e.target.value)}>{[["English","English"],["Hindi","हिन्दी"],["Gujarati","ગુજરાતી"]].map(([v,t])=><option key={v} value={v}>{t}</option>)}</select></label></div>
-       <button className="primary go" disabled={!files.length||busy} onClick={audit}>Check my agreement</button>
-     </div>
-     {problem}
-     {saved&&<button className="link" onClick={restore}>Show last live result, from {new Date(saved.produced_at).toLocaleString()}</button>}
-     <p className="quiet">Your pages are sent to Google’s Gemini API and read by Gemma 4. The latest result is saved only in this browser. ClauseLens is not legal advice.</p>
-   </div>
-   <div className="example"><Board pages={hero.pages} clauses={hero.clauses} selected={0}/><p>A sample lease, written for this demo. <button className="link" onClick={()=>show(sample(lang),true)}>Open the sample</button></p></div></section>
- </main></>;
+ const openExample=()=>show({...sample(lang),lang},true);
+ if(!report)return <>{header}<Home example={hero} openExample={openExample} files={files} setFiles={setFiles} add={add} kind={kind} setKind={K} lang={lang} setLang={L} audit={audit} problem={problem} saved={saved} restore={restore}/></>;
 
+ const terms=(demo||report.kind==="Rental")&&report.money_terms?.lock_in_months?report.money_terms:null;
+ const theirs=report.balance?.filter(r=>r.favours==="other").length;
+ const jumps=[["#findings",conflicts?`${conflicts} ${conflicts===1?"contradiction":"contradictions"}`:`${report.clauses.length} findings`,"What to look at"],
+   report.balance?.length&&["#favours",`${theirs} of ${report.balance.length} terms`,`Favour the ${parties[deal]}`],
+   terms&&(t=>["#leaving",rupees(t.rent+(t.deposit??0)),`To leave after ${Math.min(4,terms.lock_in_months)} months`])(exitCost(terms,Math.min(4,terms.lock_in_months))),
+   report.clauses.length&&["#practise","Practise",`Talk to your ${parties[deal]}`]].filter(Boolean);
  return <>{header}<main>
    <section className="verdict"><h1>{conflicts?`This agreement contradicts itself in ${conflicts} ${conflicts===1?"place":"places"}`:report.clauses.length?`${report.clauses.length} ${report.clauses.length===1?"term needs":"terms need"} your attention`:"No risky terms found"}</h1>
-     <p className="quiet">{demo?"Prewritten sample, not a live check.":(report.restored?"Saved live result from ":"Checked ")+new Date(report.produced_at).toLocaleString()+"."} {count("High")} high, {count("Medium")} medium and {count("Low")} low risk.</p></section>
-   <Board pages={report.pages} images={report.page_images} regions={report.page_regions} marks={report.marks} clauses={report.clauses} selected={pick} onSelect={P}/>
+     <p className="quiet">{demo?"Prewritten sample, not a live check.":(report.restored?"Saved live result from ":"Checked ")+new Date(report.produced_at).toLocaleString()+"."} {count("High")} high, {count("Medium")} medium and {count("Low")} low risk.</p>{settled>0&&<p className="settled" role="status">{settled} of {conflicts} {conflicts===1?"contradiction":"contradictions"} added to your message.</p>}</section>
+   <nav className="jumps" aria-label="Your result">{jumps.map(([to,big,small])=><a key={to} href={to}><strong>{big}</strong><span>{small}</span></a>)}</nav>
+   {conflicts>0&&<p className="guide">The {asks.includes(pick)?"thread is cut because this change is in your message":"red thread joins two clauses that don’t agree with each other"}. Choose a finding below to see it on your pages.</p>}
+   <Board pages={report.pages} images={report.page_images} regions={report.page_regions} marks={report.marks} clauses={report.clauses} selected={pick} onSelect={P} loose={asks.includes(pick)}/>
    {problem}
-   {c&&<div className="findings">
+   {c&&<div className="findings" id="findings">
      <nav aria-label="Findings"><div className="filters">{["All",...levels].map(x=><button key={x} aria-pressed={filter===x} onClick={()=>F(x)}>{x}</button>)}</div>
        <ul>{order.map(([c,i])=><li key={i}><button aria-current={pick===i||undefined} onClick={()=>P(i)}><span>{c.category}</span><small className={c.contradiction?"conflict":c.risk_level}>{c.contradiction?"Contradiction":c.risk_level+" risk"}</small></button></li>)}</ul>{!order.length&&<p className="quiet">No {filter.toLowerCase()} risk terms.</p>}</nav>
      <article key={pick}>
@@ -181,10 +184,14 @@ function App(){
        {c.financial_exposure_inr>0&&<p className="stake">Amount involved: <strong>{money(c.financial_exposure_inr)}</strong></p>}
        <div className="quotes" data-conflict={c.contradiction||undefined}>{c.evidence.map((v,j)=><blockquote key={j}><cite>Page {v.page} says</cite>{v.quote}</blockquote>)}</div>
        <h3>Ask for this instead</h3><p>{c.suggested_redline}</p>
+       <div className="buttons"><button className={asks.includes(pick)?"":"primary"} onClick={()=>toggleAsk(pick)}>{asks.includes(pick)?"Remove from my message":"Ask for this change"}</button><Listen key={visit+"-"+pick} text={c.plain_language_summary+" "+c.suggested_redline} language={speak}/></div>
      </article></div>}
-   {report.money_terms?.lock_in_months&&(demo||report.kind==="Rental")&&<ExitSlider terms={report.money_terms}/>}
+   {asks.length>0&&<Message clauses={asks.map(i=>report.clauses[i])} language={speak} kind={deal}/>}
+   <Balance rows={report.balance} kind={deal}/>
+   {terms&&<ExitSlider terms={terms}/>}
+   {report.clauses.length>0&&<Rehearse key={visit} clauses={report.clauses} language={speak} kind={deal} demo={demo} post={post}/>}
    <section className="act"><div>
-     <h2>Do something about it</h2>
+     <h2>More help from Gemma</h2><p>Work out costs, write an email, prepare a list of changes or set a reminder.</p>
      <form onSubmit={ask}><label>Tell Gemma what you need<input required disabled={busy} maxLength={1000} placeholder="Write a firm email to my landlord in Gujarati" value={question} onChange={e=>{setQuestion(e.target.value);if(call)O("")}}/></label>
        <details><summary>Add a date for a reminder</summary><label>Deadline<input type="date" disabled={busy} value={date} onChange={e=>{setDate(e.target.value);if(call)O("")}}/></label></details>
        <button className="primary" disabled={busy||!question.trim()}>{busy&&!tool?"Gemma is choosing a tool":"Ask Gemma"}</button>{demo&&<p className="quiet">This sends the sample to the live API.</p>}</form>

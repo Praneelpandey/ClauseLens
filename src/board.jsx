@@ -30,7 +30,7 @@ function Typed({text, cited, selected, onSelect}) {
   })}</div>;
 }
 
-export function Board({pages, images, regions, marks, clauses = [], selected = -1, onSelect = () => {}, reading = false}) {
+export function Board({pages, images, regions, marks, clauses = [], selected = -1, onSelect = () => {}, reading = false, loose = false, notes}) {
   const box = useRef(null), [thread, setThread] = useState(null);
   const conflict = clauses[selected]?.contradiction;
   const count = pages?.length ?? images?.length ?? 0;
@@ -65,7 +65,7 @@ export function Board({pages, images, regions, marks, clauses = [], selected = -
     return () => watch.disconnect();
   }, [selected, conflict, pages, images, regions, count]);
 
-  return <div className="board" ref={box} data-count={Math.min(shown.length, 3)}>
+  return <div className="board" ref={box} data-loose={loose || undefined} data-count={Math.min(shown.length, 3)}>
     {shown.map(page => {
       const image = images?.[page - 1], found = [];
       const cited = clauses.flatMap((c, i) => c.evidence.filter(e => e.page === page).map(e => ({clause: i, quote: e.quote})));
@@ -77,10 +77,10 @@ export function Board({pages, images, regions, marks, clauses = [], selected = -
       return <figure key={page} data-page={page}>
         {image ? <Photo image={image} regions={regions?.[page - 1]} marks={found} selected={selected} onSelect={onSelect} reading={reading}/>
                : <Typed text={pages?.[page - 1] ?? ""} cited={cited} selected={selected} onSelect={onSelect}/>}
-        <figcaption>Page {page}</figcaption>
+        <figcaption>{notes?.[page - 1] ?? "Page " + page}</figcaption>
       </figure>;
     })}
-    {thread && <svg className="thread" aria-hidden="true" key={selected}>
+    {thread && <svg className="thread" aria-hidden="true" key={selected + String(loose)}>
       <path className="shade" d={thread.path} pathLength="1"/><path d={thread.path} pathLength="1"/>
       {thread.knots.map(([x, y], i) => <circle key={i} cx={x} cy={y} r="6"/>)}
     </svg>}

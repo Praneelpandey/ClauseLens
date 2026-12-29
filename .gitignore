@@ -4,3 +4,7 @@ dist/
 .env
 __pycache__/
 *.log
+
+ios/.build/
+ios/xtool/
+ios/.bsp/

@@ -1,6 +1,6 @@
 import React, {useState} from "react";
 
-const rupees = n => new Intl.NumberFormat("en-IN", {style: "currency", currency: "INR", maximumFractionDigits: 0}).format(n);
+export const rupees = n => new Intl.NumberFormat("en-IN", {style: "currency", currency: "INR", maximumFractionDigits: 0}).format(n);
 
 // Same arithmetic as calculate_hidden_costs in app.py.
 export function exitCost(terms, stayed) {
@@ -15,7 +15,7 @@ export function exitCost(terms, stayed) {
 export function ExitSlider({terms}) {
   const [month, setMonth] = useState(Math.min(4, terms.lock_in_months));
   const {rent, deposit} = exitCost(terms, month), total = rent + (deposit ?? 0);
-  return <section className="exit">
+  return <section className="exit" id="leaving">
     <div>
       <h2>What if you leave early?</h2>
       <label htmlFor="exit-month">Drag to the month you might move out</label>

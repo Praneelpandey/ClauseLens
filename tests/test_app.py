@@ -334,7 +334,7 @@ class OfflineTests(FakeGemma):
 
     def test_failed_audit_reuses_transcript(self):
         self.generate.side_effect = [reply("Page")] + [busy()]*12
-        with patch.object(app.random, "uniform", return_value=0):
+        with patch.object(app.random, "uniform", return_value=0), patch.object(app, "REVIEW_ATTEMPTS", 6):
             self.assertEqual(self.audit().status_code, 503)
         self.assertEqual(self.generate.call_count, 13)
         self.generate.side_effect = lambda contents, **kw: reply('{"clauses":[]}')
@@ -379,7 +379,7 @@ class RedThreadTests(FakeGemma):
         self.assertEqual(data["pages"], ["1. Rent is INR 12,000.\n\n2. Deposit of INR 30,000 is refundable."])
 
     def test_page_survives_a_long_busy_spell(self):
-        failures = [busy()] * 13
+        failures = [busy()] * 60
         self.generate.side_effect = lambda model, contents, **kw: (
             reply('{"clauses":[]}') if isinstance(contents, str) else self.next_page(failures))
         self.assertEqual(self.audit().status_code, 200)
@@ -407,6 +407,50 @@ class RedThreadTests(FakeGemma):
     def test_bad_money_terms_do_not_fail_the_report(self):
         data = self.run_audit(dict(monthly_rent="lots"))
         self.assertIsNone(data["money_terms"]); self.assertEqual(len(data["clauses"]), 1)
+
+
+class ReviewSurvivesBusyTests(FakeGemma):
+    def test_review_outlasts_many_503s(self):
+        failures = [busy()] * 40
+
+        def respond(contents, **kwargs):
+            if isinstance(contents, list):
+                return reply("Page")
+            if failures:
+                failures.pop()
+                raise busy()
+            return reply('{"clauses":[]}')
+
+        self.generate.side_effect = respond
+        with patch.object(app.random, "uniform", return_value=0):
+            self.assertEqual(self.audit().status_code, 200)
+
+    def test_balance_needs_a_real_quote(self):
+        row = dict(topic="Notice", you="3 months", other="7 days", favours="other", page=1, quote="Rent 12000")
+        report = dict(clauses=[], balance=[row, {**row, "quote": "invented"}, {**row, "favours": "nobody"}, "junk"])
+        self.generate.side_effect = lambda contents, **kw: reply(
+            "Rent 12000" if isinstance(contents, list) else json.dumps(report))
+        self.assertEqual([r["topic"] for r in self.audit().json()["balance"]], ["Notice"])
+
+
+class RehearseTests(FakeGemma):
+    def send(self, *history):
+        return self.http.post("/api/rehearse", json=dict(kind="Rental", language="English",
+            clauses=[clause((1, "deposit"))], history=[dict(role=r, text=x) for r, x in history]))
+
+    def test_reply_tip_and_known_clauses_only(self):
+        self.generate.side_effect = [reply("oops"), reply(json.dumps(
+            dict(reply="Fine.", tip="Get it in writing.", agreed_clause_ids=["A", "Z", "A"])))]
+        data = self.send(("you", "Refund my deposit")).json()
+        self.assertEqual((data["reply"], data["agreed_clause_ids"]), ("Fine.", ["A"]))
+
+    def test_user_must_speak_last(self):
+        self.assertEqual(self.send(("you", "Hi"), ("other", "Hello")).status_code, 422)
+        self.generate.assert_not_called()
+
+    def test_unreadable_reply_is_reported(self):
+        self.generate.side_effect = [reply("no"), reply("no")]
+        self.assertEqual(self.send(("you", "Hi")).status_code, 502)
 
 
 class EscalationPeriodTest(unittest.TestCase):
