@@ -92,6 +92,70 @@ class OfflineTests(unittest.TestCase):
         pages = ["first", "second", "third"]
         self.assertEqual(self.audit(pages).json()["pages"], pages)
 
+    def test_early_exit_auto_and_manual(self):
+        args = dict(base_amount=12000, escalation_pct=0, lock_in_months=11.0, months_stayed=4.0,
+                    security_deposit=30000, deposit_forfeited=True, remaining_rent_payable=True)
+        name = "calculate_hidden_costs"
+        self.generate.return_value = tool(name, **args)
+        result = self.http.post("/api/ask", json=dict(question="What does leaving after 4 months cost me?",
+            clauses=[], pages=["Rent 12000, no increase. Leave before 11 months and lose the 30000 "
+                               "deposit and pay all remaining rent."])).json()
+        self.assertIs(type(result["args"]["months_stayed"]), int)
+        for line in ["Rent for months stayed (4): ₹48,000.00", "Forfeited deposit: ₹30,000.00",
+                     "Rent for remaining lock-in months (7): ₹84,000.00", "Total commitment: ₹162,000.00",
+                     "Extra cost of leaving early: ₹114,000.00"]:
+            self.assertIn(line, result["text"])
+        for sample in (True, False):
+            manual = self.http.post("/api/action", json=dict(action=name, clauses=[], sample=sample, **args))
+            self.assertEqual(manual.json()["text"], result["text"])
+
+    def test_cost_defaults_and_anniversary(self):
+        legacy = app.calculate_hidden_costs(100, 10, 13)
+        self.assertIn("Total commitment: ₹1,310.00", legacy)
+        self.assertIn("Additional cost from escalation: ₹10.00", legacy)
+        self.assertIn("Full term assumed", legacy)
+        self.assertIn("Extra cost of leaving early: ₹110.00",
+                      app.calculate_hidden_costs(100, 10, 13, 12, remaining_rent_payable=True))
+        self.assertIn("Extra cost of leaving early: ₹0.00",
+                      app.calculate_hidden_costs(100, 0, 6, 6, 30000, True, True))
+        self.assertIn("Total commitment: ₹78,000.00",
+                      app.calculate_hidden_costs(12000, 8, 6, 4, 30000, True))
+
+    def test_missing_deposit_is_not_zero(self):
+        result = app.calculate_hidden_costs(100, 0, 6, 4, deposit_forfeited=True)
+        for label in ["Forfeited deposit", "Total commitment", "Extra cost of leaving early"]:
+            self.assertIn(label + ": Unknown", result)
+
+    def test_month_validation_and_manual_defaults(self):
+        args = dict(base_amount=100, escalation_pct=0, lock_in_months=6.0)
+        name = "calculate_hidden_costs"
+        self.generate.return_value = tool(name, **args)
+        self.assertEqual(self.http.post("/api/action", json=dict(action=name, clauses=[], **args)).status_code, 200)
+        for invalid in [dict(lock_in_months=6.5), dict(months_stayed=True), dict(months_stayed=-1),
+                        dict(deposit_forfeited="false"), dict(security_deposit=-1), dict(extra=True)]:
+            self.generate.return_value = tool(name, **(args | invalid))
+            self.assertEqual(self.ask().status_code, 422)
+
+    def test_landlord_email_defaults(self):
+        self.generate.return_value = tool("draft_negotiation_email", clause_ids=["A"])
+        data = self.http.post("/api/ask", json=dict(question="Write to my landlord",
+                              pages=["Deposit"], clauses=[clause((1, "Deposit"))])).json()
+        self.assertIn("Dear Landlord,", data["text"])
+        self.assertIn("Could we clarify", data["text"])
+
+    def test_audit_timings_and_stream(self):
+        self.generate.side_effect = [reply("Page"), reply('{"clauses":[]}')] * 2
+        report = self.audit().json()
+        with patch.object(app, "page_images", return_value=["image"]):
+            stream = self.http.post("/api/audit-stream", files={"files": ("lease.jpg", b"fake")},
+                                    data={"language": "English", "kind": "Rental"})
+        first, second, final = map(json.loads, stream.iter_lines())
+        self.assertEqual([first["active"], second["active"]], ["Transcription", "Agreement review"])
+        for data in [report, final]:
+            self.assertEqual([s["model"] for s in data["stages"]], [app.VISION, app.AUDIT])
+            for stage in data["stages"]:
+                self.assertGreaterEqual(stage["seconds"], 0)
+
     def test_auto_tool_executes(self):
         self.generate.return_value = tool("calculate_hidden_costs", base_amount=12000,
                                           escalation_pct=8, lock_in_months=4)
