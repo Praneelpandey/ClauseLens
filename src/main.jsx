@@ -71,7 +71,22 @@ function Stages({data}) {
   </div>;
 }
 
+const liveKey = "clauselens.lastLive.v1";
+function lastLive(){
+  try {
+    const saved = JSON.parse(localStorage.getItem(liveKey));
+    if (Array.isArray(saved?.pages) && Array.isArray(saved.clauses) &&
+        typeof saved.lang === "string" && typeof saved.kind === "string" &&
+        Number.isFinite(Date.parse(saved.produced_at))) return saved;
+  } catch {}
+  return null;
+}
+
 function App(){
+ const [saved,setSaved]=useState(lastLive);
+ function restore(){
+   L(saved.lang);K(saved.kind);show({...saved,restored:true},false);
+ }
  const [progress,setProgress]=useState(null);
  const [files,setFiles]=useState([]),[lang,L]=useState("English"),[kind,K]=useState("Rental"),[report,R]=useState(null),[demo,D]=useState(false),[busy,B]=useState(false),[err,E]=useState(""),[filter,F]=useState("All"),[tool,T]=useState(""),[out,O]=useState("");
  const [fields,S]=useState({});
@@ -96,7 +111,11 @@ function App(){
      for(const file of files) body.append("files",await prepareFile(file));
      body.append("language",lang);body.append("kind",kind);
      setProgress({active:"Uploading agreement",started:performance.now()});
-     show(await review(body,setProgress),false);
+     const result={...await review(body,setProgress),lang,kind};
+     show(result,false);
+     setSaved(result);
+     try { localStorage.setItem(liveKey,JSON.stringify(result)); }
+     catch { E("This browser couldn’t save the report. It’s available until you reload."); }
    }catch(e){E(e.message)}finally{setProgress(null);B(false)}
  }
  function selectTool(name){setCall(null);T(name);E("");O("");S({base_amount:demo?12000:"",escalation_pct:demo?8:0,lock_in_months:demo?6:"",months_stayed:demo?4:"",security_deposit:demo?30000:"",deposit_forfeited:demo,remaining_rent_payable:false,recipient:"Agreement issuer",tone:"Polite",event_type:"Notice deadline",date:""});}
@@ -114,10 +133,11 @@ function App(){
  <div className="grid"><section className="card"><h2>Add your agreement</h2><p className="sub">Upload pages in reading order. Select a PDF or add photos from your phone.</p><div className="drop" onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();add(e.dataTransfer.files)}}><div className="doc">▤</div><strong>Drop your agreement here</strong><span>PDF, JPG, PNG or WebP · 20 pages · 12 MB total</span><div className="row"><label className="pick">Choose files<input type="file" multiple accept="application/pdf,image/png,image/jpeg,image/webp" onChange={e=>{add(e.target.files);e.target.value=""}}/></label><label className="pick soft">Take photo<input type="file" accept="image/*" capture="environment" onChange={e=>{add(e.target.files);e.target.value=""}}/></label></div></div>
  {files.map((f,i)=><div key={i} className="file">{i+1}. {f.name}<button disabled={busy} aria-label={"Remove "+f.name} onClick={()=>setFiles(files.filter((_,j)=>j!==i))}>×</button></div>)}
  <div className="controls"><label>Agreement type<select disabled={busy} value={kind} onChange={e=>K(e.target.value)}>{["Rental","Offer letter","Loan"].map(option)}</select></label><label>Review language<select disabled={busy} value={lang} onChange={e=>L(e.target.value)}>{["English","Hindi","Gujarati"].map(option)}</select></label></div>
- <button className="primary" disabled={!files.length||busy} onClick={audit}>{busy?"Reading and auditing pages…":"Run live audit →"}</button>{progress&&<Stages data={progress}/>}<p className="fine">Live review sends your selected pages to Google’s Gemini API.</p></section>
+ <button className="primary" disabled={!files.length||busy} onClick={audit}>{busy?"Reading and auditing pages…":"Run live audit →"}</button>{progress&&<Stages data={progress}/>}<p className="fine">Live review sends your selected pages to Google’s Gemini API. This browser saves the latest live report, including extracted pages.</p>
+ {saved&&<button disabled={busy} onClick={restore}>Show last live result · {new Date(saved.produced_at).toLocaleString()}</button>}</section>
  <aside className="sample"><small>SAMPLE AGREEMENT</small><div className="paper"><i>RESIDENTIAL LEASE</i><b>Rental agreement</b><span/><span/><em>Security deposit · ₹30,000</em><span/></div><h2>Try a two-page lease</h2><p>See how a deposit promise on page one changes in the fine print on page two.</p><button disabled={busy} onClick={()=>show(sample(lang),true)}>Open sample review ↗</button><p className="fine">Prewritten example · works without an API key</p></aside></div></>:
- <><button className="back" disabled={busy} onClick={()=>show(null,false)}>← New review</button><section className="hero"><small>{demo?"SAMPLE AGREEMENT":"LIVE AUDIT"} · {lang.toUpperCase()}</small><h1>{demo?"Residential lease":kind+" agreement"}</h1><p>{report.pages.length} pages reviewed · {report.clauses.length} flagged terms · {report.clauses.filter(c=>c.contradiction).length} cross-page conflicts</p>
- {!demo&&<Stages data={report}/>}{!demo&&<p className="fine">Unmatched quotes removed: {report.dropped_evidence}</p>}</section>
+ <><button className="back" disabled={busy} onClick={()=>show(null,false)}>← New review</button><section className="hero"><small>{demo?"SAMPLE AGREEMENT":report.restored?"SAVED LIVE AUDIT":"LIVE AUDIT"} · {lang.toUpperCase()}</small><h1>{demo?"Residential lease":kind+" agreement"}</h1><p>{report.pages.length} pages reviewed · {report.clauses.length} flagged terms · {report.clauses.filter(c=>c.contradiction).length} cross-page conflicts</p>
+ {!demo&&<><p className="fine">Produced {new Date(report.produced_at).toLocaleString()}</p><Stages data={report}/></>}{!demo&&<p className="fine">Unmatched quotes removed: {report.dropped_evidence}</p>}</section>
  <div className="grid"><section><div className="filters">{["All","High","Medium","Low"].map(x=><button key={x} aria-pressed={filter===x} onClick={()=>F(x)}>{x}</button>)}</div>{report.clauses.filter(c=>filter==="All"||filter===c.risk_level).map((c,i)=><article className="card finding" key={i}><small className={c.risk_level}>{c.risk_level} risk</small> <small>Clause {c.clause_id}</small><h2>{c.category}</h2><p>{c.plain_language_summary}</p>{c.financial_exposure_inr!=null&&<strong>Potential exposure · {money(c.financial_exposure_inr)}</strong>}<details open={c.contradiction}><summary>{c.contradiction?"Cross-page conflict":"Source evidence"}</summary>{c.evidence.map((v,j)=><blockquote key={j}><b>Page {v.page}</b> {v.quote}</blockquote>)}</details><details><summary>Suggested redline</summary><p>{c.suggested_redline}</p></details></article>)}{!report.clauses.some(c=>filter==="All"||filter===c.risk_level)&&<p>No findings for this filter.</p>}<details className="card"><summary>Read extracted pages</summary>{report.pages.map((p,i)=><section key={i}><h3>Page {i+1}</h3><pre>{p}</pre></section>)}</details></section>
  <aside><section className="card"><small>REVIEW SCORE</small><h2>{risk} / 100</h2><p className="fine">Priority indicator. High findings add 35 points, medium 15 and low 5, capped at 100.</p><hr/>
  <form onSubmit={ask}>

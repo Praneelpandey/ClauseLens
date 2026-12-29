@@ -15,6 +15,14 @@ def reply(text):
     return Obj(text=text, candidates=[Obj(finish_reason="STOP")])
 
 
+def image(name):
+    return app.types.Part.from_bytes(data=name.encode(), mime_type="image/jpeg")
+
+
+def busy(code=503):
+    return app.errors.APIError(code, {"error": {"message": "busy"}})
+
+
 def tool(name, **args):
     return Obj(function_calls=[Obj(name=name, args=args)])
 
@@ -28,6 +36,8 @@ def clause(*evidence):
 
 class OfflineTests(unittest.TestCase):
     def setUp(self):
+        app.transcripts.clear()
+        self.sleep = self.enterContext(patch.object(app.time, "sleep"))
         self.http = TestClient(app.app)
         fake = MagicMock()
         self.generate = fake.models.generate_content
@@ -35,7 +45,7 @@ class OfflineTests(unittest.TestCase):
         fake.__enter__.return_value = fake
 
     def audit(self, images=("image",)):
-        with patch.object(app, "page_images", return_value=images):
+        with patch.object(app, "page_images", return_value=list(map(image, images))):
             return self.http.post("/api/audit", files={"files": ("lease.jpg", b"fake")},
                                   data={"language": "English", "kind": "Rental"})
 
@@ -47,7 +57,7 @@ class OfflineTests(unittest.TestCase):
         report = dict(clauses=[clause((1, '"rent" - 12000'), (2, "invented"), (2, "deposit"))])
         pages = {"one": "“RENT”  —\n１２０００", "two": "Deposit"}
         self.generate.side_effect = lambda model, contents, **kw: reply(
-            pages[contents[1]] if model == app.VISION else json.dumps(report))
+            pages[contents[1].inline_data.data.decode()] if model == app.VISION else json.dumps(report))
         data = self.audit(["one", "two"]).json()
         self.assertEqual(data["dropped_evidence"], 1)
         self.assertEqual([e["page"] for e in data["clauses"][0]["evidence"]], [1, 2])
@@ -80,7 +90,7 @@ class OfflineTests(unittest.TestCase):
             if model == app.AUDIT:
                 return reply('{"clauses":[]}')
             self.assertEqual(model, app.VISION)
-            page = contents[1]
+            page = contents[1].inline_data.data.decode()
             barrier.wait()
             if page == "third":
                 last.set()
@@ -144,9 +154,9 @@ class OfflineTests(unittest.TestCase):
         self.assertIn("Could we clarify", data["text"])
 
     def test_audit_timings_and_stream(self):
-        self.generate.side_effect = [reply("Page"), reply('{"clauses":[]}')] * 2
+        self.generate.side_effect = [reply("Page"), reply('{"clauses":[]}'), reply('{"clauses":[]}')]
         report = self.audit().json()
-        with patch.object(app, "page_images", return_value=["image"]):
+        with patch.object(app, "page_images", return_value=[image("image")]):
             stream = self.http.post("/api/audit-stream", files={"files": ("lease.jpg", b"fake")},
                                     data={"language": "English", "kind": "Rental"})
         first, second, final = map(json.loads, stream.iter_lines())
@@ -177,6 +187,8 @@ class OfflineTests(unittest.TestCase):
         self.assertEqual(response.json()["text"], "નમસ્તે")
         self.assertIn("Gujarati", self.generate.call_args.kwargs["contents"])
         self.assertIn("Refund deposit", self.generate.call_args.kwargs["contents"])
+        for call in self.generate.call_args_list:
+            self.assertEqual(call.kwargs["config"]["thinking_config"], {"thinking_level": "minimal"})
 
     def test_invalid_arguments_rejected(self):
         for call in [tool("calculate_hidden_costs", base_amount=-1, escalation_pct=0, lock_in_months=4),
@@ -192,14 +204,51 @@ class OfflineTests(unittest.TestCase):
         self.assertEqual(self.ask(confirmed_date="2027-02-02").status_code, 422)
         self.assertIn("DTSTART;VALUE=DATE:20270201", self.ask(confirmed_date="2027-02-01").json()["text"])
 
-    @patch.object(app.time, "sleep")
-    def test_transient_errors_retry_once(self, sleep):
-        for code in (429, 500, 503):
-            error = app.errors.APIError(code, {"error": {"message": "busy"}})
-            self.generate.side_effect = [error, error]
-            self.assertEqual(self.ask().status_code, 503)
-        self.assertEqual(sleep.call_count, 3)
-        self.assertEqual(self.generate.call_count, 6)
+    def test_transient_errors_recover(self):
+        for error in [busy(429), busy(500), busy(), busy(504), TimeoutError(), httpx.ReadTimeout("slow")]:
+            self.generate.side_effect = [error, tool("calculate_hidden_costs", base_amount=10, escalation_pct=0, lock_in_months=1)]
+            self.assertEqual(self.ask().status_code, 200)
+        self.assertEqual(self.sleep.call_count, 6)
+
+    def test_503_then_success_and_both_fallbacks(self):
+        self.generate.side_effect = [busy(), reply("Page"), busy(), reply('{"clauses":[]}')]
+        data = self.audit().json()
+        self.assertEqual([s["model"] for s in data["stages"]], [app.VISION, app.AUDIT])
+        self.generate.reset_mock()
+        self.generate.side_effect = [busy()]*3 + [reply("New")] + [busy()]*5 + [reply('{"clauses":[]}')]
+        data = self.audit(["new"]).json()
+        self.assertEqual([s["model"] for s in data["stages"]], [app.AUDIT, app.VISION])
+        self.assertEqual([c.kwargs["model"] for c in self.generate.call_args_list],
+                         [app.VISION]*3 + [app.AUDIT]*4 + [app.VISION]*3)
+        for call in self.generate.call_args_list:
+            config = call.kwargs["config"]
+            self.assertEqual(config["thinking_config"], {"thinking_level": "minimal"})
+            app.types.GenerateContentConfig(**config)
+
+    def test_schema_downgrade_keeps_json_and_validation(self):
+        for code in (400, 504):
+            self.generate.side_effect = [reply("Page"), busy(code), reply("{}"), reply('{"clauses":[]}')]
+            self.assertEqual(self.audit([str(code)]).status_code, 200)
+            configs = [c.kwargs["config"] for c in self.generate.call_args_list[-3:]]
+            self.assertEqual(configs[0]["response_json_schema"], app.Report.model_json_schema())
+            for config in configs:
+                self.assertEqual(config["response_mime_type"], "application/json")
+                self.assertNotIn("response_schema", config)
+            for config in configs[1:]:
+                self.assertNotIn("response_json_schema", config)
+
+    def test_failed_audit_reuses_transcript(self):
+        self.generate.side_effect = [reply("Page")] + [busy()]*6 + [reply('{"clauses":[]}')]
+        self.assertEqual(self.audit().status_code, 503)
+        self.assertEqual(self.audit().json()["pages"], ["Page"])
+        self.assertEqual(self.generate.call_count, 8)
+
+    def test_budget_limits_call_and_backoff(self):
+        self.generate.side_effect = busy()
+        with patch.object(app, "ACTION_SECONDS", .25):
+            self.assertEqual(self.ask().status_code, 504)
+        self.assertLessEqual(self.generate.call_args.kwargs["config"]["http_options"]["timeout"], 250)
+        self.sleep.assert_not_called()
 
     def test_json_errors(self):
         for exc, status in [(httpx.ReadTimeout("private"), 504), (RuntimeError("private"), 500)]:
