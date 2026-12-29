@@ -47,6 +47,10 @@ Rent compounds after each increase interval, 12 months by default. Blank months 
 
 Select **Ask for this change** on a finding to cut its thread and add the suggested wording to an editable message. The message is built in the browser in the review language. **Open in WhatsApp** opens WhatsApp with the text filled in. Nothing is sent until the user picks a contact and sends it.
 
+## 3D scroll story
+
+The home page explains the product with a scroll-driven 3D scene (`src/world.js`, built with [three.js](https://threejs.org), MIT licence). Every model is made in code. It loads separately from the rest of the page, and drawn steps replace it where WebGL is missing or reduced motion is on. **Save as PDF** on a result prints a clean copy.
+
 ## iPhone app
 
 `ios/` is a small SwiftUI app. It scans pages with Apple's document camera, which finds the edges and straightens each page, then hands them to the ClauseLens web screens. Downloads open the iOS share sheet. It asks for the address of a running ClauseLens server and holds no API key.

@@ -9,6 +9,7 @@ struct ClauseLensApp: App {
 
 private let desk = Color(red: 0.875, green: 0.902, blue: 0.945)
 private let ink = Color(red: 0.09, green: 0.149, blue: 0.361)
+private let mark = Color(red: 1, green: 0.831, blue: 0.231)
 private let thread = Color(red: 0.831, green: 0.078, blue: 0.184)
 
 struct RootView: View {
@@ -17,19 +18,25 @@ struct RootView: View {
     @State private var scanning = false
     @State private var scans: [String] = []
     @State private var shared: SharedFile?
+    @State private var top = mark
+    @State private var loading = true
 
     var body: some View {
         ZStack {
-            desk.ignoresSafeArea()
+            VStack(spacing: 0) { top; desk }.ignoresSafeArea()
             if let url = URL(string: server), url.host != nil {
                 WebView(url: url, scans: $scans, scan: { scanning = true }, share: { shared = SharedFile(url: $0) },
-                        failed: { problem = $0; server = "" })
+                        top: { top = $0 }, loading: { loading = $0 },
+                        failed: { problem = $0; top = mark; server = "" })
                     .ignoresSafeArea(edges: .bottom)
+                if loading { Opening() }
             } else {
-                Connect(problem: problem) { problem = ""; server = $0 }
+                Connect(problem: problem) { problem = ""; loading = true; server = $0 }
             }
         }
         .preferredColorScheme(.light)
+        // A check can take two minutes, so keep the screen awake while the app is open.
+        .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
         .fullScreenCover(isPresented: $scanning) {
             Scanner { pages in scanning = false; scans = pages }.ignoresSafeArea()
         }
@@ -40,6 +47,33 @@ struct RootView: View {
 struct SharedFile: Identifiable {
     let url: URL
     var id: String { url.path }
+}
+
+struct Wordmark: View {
+    var body: some View {
+        HStack(spacing: 7) {
+            Text("Clause")
+            Thread().stroke(thread, style: StrokeStyle(lineWidth: 4, lineCap: .round)).frame(width: 34, height: 11)
+            Text("Lens")
+        }
+        .font(.title.bold()).accessibilityElement(children: .ignore).accessibilityLabel("ClauseLens")
+    }
+
+    struct Thread: Shape {
+        func path(in rect: CGRect) -> Path {
+            var path = Path()
+            path.move(to: CGPoint(x: rect.minX, y: rect.minY))
+            path.addQuadCurve(to: CGPoint(x: rect.maxX, y: rect.minY), control: CGPoint(x: rect.midX, y: rect.maxY * 2))
+            return path
+        }
+    }
+}
+
+struct Opening: View {
+    var body: some View {
+        VStack(spacing: 22) { Wordmark(); ProgressView().tint(ink) }
+            .foregroundStyle(ink).frame(maxWidth: .infinity, maxHeight: .infinity).background(mark.ignoresSafeArea())
+    }
 }
 
 /// Asks for the server address the first time, or when it cannot be reached.
@@ -58,23 +92,19 @@ struct Connect: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            HStack(spacing: 8) {
-                Text("Clause")
-                Capsule().fill(thread).frame(width: 30, height: 4)
-                Text("Lens")
-            }.font(.title.bold())
-            Text("Find the traps in your agreement before you sign it").font(.largeTitle.bold())
+            Wordmark()
+            Text("AI that finds the traps in your agreement before you sign").font(.largeTitle.weight(.heavy))
             Text("Enter the ClauseLens address shown on your computer.")
             TextField("192.168.1.5:8800", text: $address)
                 .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                 .padding(14).background(.white, in: RoundedRectangle(cornerRadius: 8))
                 .onSubmit { if let normalized { open(normalized) } }
-            if !problem.isEmpty { Text(problem).foregroundStyle(thread) }
+            if !problem.isEmpty { Text(problem).padding(14).frame(maxWidth: .infinity, alignment: .leading).background(.white, in: RoundedRectangle(cornerRadius: 8)) }
             Button { if let normalized { open(normalized) } } label: {
                 Text("Open ClauseLens").bold().frame(maxWidth: .infinity).padding(.vertical, 8)
             }.buttonStyle(.borderedProminent).tint(ink).disabled(normalized == nil)
         }
-        .foregroundStyle(ink).padding(24)
+        .foregroundStyle(ink).padding(24).frame(maxWidth: .infinity, maxHeight: .infinity).background(mark.ignoresSafeArea())
     }
 }
 
@@ -83,6 +113,8 @@ struct WebView: UIViewRepresentable {
     @Binding var scans: [String]
     let scan: () -> Void
     let share: (URL) -> Void
+    let top: (Color) -> Void
+    let loading: (Bool) -> Void
     let failed: (String) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -91,11 +123,14 @@ struct WebView: UIViewRepresentable {
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = true
         config.userContentController.add(context.coordinator, name: "scan")
+        config.userContentController.add(context.coordinator, name: "print")
         let view = WKWebView(frame: .zero, configuration: config)
         view.navigationDelegate = context.coordinator
         view.uiDelegate = context.coordinator
         view.isOpaque = false
         view.backgroundColor = .clear
+        view.scrollView.contentInsetAdjustmentBehavior = .never
+        context.coordinator.watch(view)
         view.load(URLRequest(url: url, timeoutInterval: 12))
         return view
     }
@@ -110,17 +145,40 @@ struct WebView: UIViewRepresentable {
 
     static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
         view.configuration.userContentController.removeScriptMessageHandler(forName: "scan")
+        view.configuration.userContentController.removeScriptMessageHandler(forName: "print")
     }
 
     final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
         var parent: WebView
         private var saved: [ObjectIdentifier: URL] = [:]
+        private var tint: NSKeyValueObservation?
         init(_ parent: WebView) { self.parent = parent }
+
+        func watch(_ view: WKWebView) {
+            tint = view.observe(\.themeColor, options: [.new]) { [weak self] view, _ in
+                let color = view.themeColor
+                DispatchQueue.main.async { if let color { self?.parent.top(Color(uiColor: color)) } }
+            }
+        }
+
+        private func printReport(_ view: WKWebView) {
+            let info = UIPrintInfo(dictionary: nil)
+            info.jobName = "ClauseLens report"
+            let sheet = UIPrintInteractionController.shared
+            sheet.printInfo = info
+            sheet.printFormatter = view.viewPrintFormatter()
+            sheet.present(animated: true)
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { parent.loading(false) }
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { parent.loading(true); webView.reload() }
 
         private func isOurs(_ origin: WKSecurityOrigin) -> Bool { origin.host == parent.url.host }
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-            if message.name == "scan", isOurs(message.frameInfo.securityOrigin) { parent.scan() }
+            guard isOurs(message.frameInfo.securityOrigin) else { return }
+            if message.name == "scan" { parent.scan() }
+            if message.name == "print", let view = message.webView { printReport(view) }
         }
 
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,

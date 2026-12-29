@@ -1,5 +1,8 @@
-import React, {useEffect, useMemo} from "react";
+import React, {useEffect, useMemo, useState} from "react";
 import {Board} from "./board";
+import {ExitSlider} from "./exit";
+import {sample} from "./sample";
+import {Story} from "./story";
 
 const kinds = [["Rental", "Rent agreement", "deposit, rent increases, late fees, lock-in, repairs, notice and renewal"],
   ["Offer letter", "Offer letter", "pay deductions, probation, termination, ownership of your work and restrictions"],
@@ -22,6 +25,37 @@ function Files({files, setFiles}) {
     <button aria-label={"Remove " + f.name} onClick={() => setFiles(files.filter((_, j) => j !== i))}>Remove</button></li>)}</ol>;
 }
 
+// The first thing a visitor can do: change the unfair clause and watch the thread let go.
+const unfair = "4. If the tenant leaves during the first six months, the entire security deposit is forfeited.";
+const fair = "4. If the tenant leaves during the first six months, only documented costs are deducted from the deposit.";
+
+function Scene({example}) {
+  const [fixed, setFixed] = useState(false);
+  const shown = useMemo(() => {
+    if (!fixed) return example;
+    const clause = example.clauses[0];
+    return {pages: example.pages.map(p => p.replace(unfair, fair)),
+      clauses: [{...clause, evidence: clause.evidence.map(e => e.page === 2 ? {...e, quote: fair} : e)}, ...example.clauses.slice(1)]};
+  }, [fixed, example]);
+  const flip = () => setFixed(!fixed);
+  return <div className="scene" data-fixed={fixed || undefined}>
+    <Board pages={shown.pages} clauses={shown.clauses} selected={0} onSelect={flip} loose={fixed}
+      notes={["Page 1 says you get your deposit back.", fixed ? "Now page 2 is fair too." : "Page 2 says you can lose it."]}/>
+    <div className="sticky"><p aria-live="polite">{fixed ? <>The full deposit is <strong>not at risk</strong></> : <>This tenant could lose <strong>₹30,000</strong></>}</p>
+      <button onClick={flip}>{fixed ? "Put the trap back" : "Make it fair"}</button></div>
+  </div>;
+}
+
+function Tongues({lang, setLang}) {
+  const text = sample(lang).clauses[0].plain_language_summary;
+  return <section className="tongues" aria-labelledby="tongues">
+    <div><h2 id="tongues">Read it in your language</h2>
+      <p>The agreement can stay in English. The explanation, the message and the practice conversation come in the language you choose.</p>
+      <div className="speak">{languages.map(([v, label]) => <button key={v} aria-pressed={v === lang} onClick={() => setLang(v)}>{label}</button>)}</div></div>
+    <blockquote key={lang} lang={{English: "en", Hindi: "hi", Gujarati: "gu"}[lang]}><p><span>{text}</span></p></blockquote>
+  </section>;
+}
+
 // Inside the iPhone app, pages come from Apple's document scanner.
 const scanner = window.webkit?.messageHandlers?.scan;
 
@@ -35,19 +69,17 @@ export function Home({example, openExample, files, setFiles, add, kind, setKind,
   return <main className="home">
     <section className="hero">
       <div className="pitch">
-        <h1>Find the traps in your agreement before you sign it</h1>
-        <p className="lead">Take a photo of each page. ClauseLens finds clauses that contradict each other, explains what they could cost you, and helps you ask for a fair change.</p>
+        <h1>AI that finds the traps in your agreement before you sign</h1>
+        <div className="lead"><p>Upload photos of your rent agreement, offer letter or loan. In about two minutes you get:</p>
+          <ul className="gets"><li>Clauses that <b>contradict each other</b></li><li>What they <b>could cost you</b>, in rupees</li><li>A <b>ready message</b> asking for a fair change</li></ul></div>
         <div className="buttons"><button className="primary go" onClick={go}>Check my agreement</button><button className="go" onClick={openExample}>See an example</button></div>
-        <p className="quiet">For rent agreements, offer letters and loans. Explained in English, हिन्दी or ગુજરાતી.</p>
+        <p className="quiet">Free to try, with no sign-up. Explained in English, हिन्दी or ગુજરાતી.</p>
         {saved && <button className="link" onClick={restore}>Open my last result</button>}
       </div>
-      <div className="scene">
-        <Board pages={example.pages} clauses={example.clauses} selected={0} onSelect={openExample} notes={["Page 1 says you get your deposit back.", "Page 2 says you can lose it."]}/>
-        <p className="sticky">This tenant could lose <strong>₹30,000</strong></p>
-      </div>
+      <Scene example={example}/>
     </section>
 
-    <section className="steps" aria-labelledby="how"><h2 id="how">How it works</h2>
+    <Story><section className="steps" aria-labelledby="how"><h2 id="how">How it works</h2>
       <svg className="line" viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true"><path d="M0 60C90 5 150 10 235 48S420 100 500 48S690 0 765 48S930 96 1000 30"/></svg>
       <ol>
         <li><svg viewBox="0 0 200 130" aria-hidden="true"><rect className="sheet" x="62" y="14" width="76" height="102" rx="3"/><path className="ink" d="M76 34h34M76 50h48M76 62h48M76 78h40M76 90h48"/><path className="stamp" d="M48 28V6h22M130 6h22v22M152 102v22h-22M70 124H48v-22"/></svg>
@@ -56,7 +88,10 @@ export function Home({example, openExample, files, setFiles, add, kind, setKind,
           <h3>See what doesn’t match</h3><p>A red thread joins the clauses that contradict each other.</p></li>
         <li><svg viewBox="0 0 200 130" aria-hidden="true"><path className="sheet" d="M34 20h132a8 8 0 0 1 8 8v62a8 8 0 0 1-8 8H74l-24 20V98H34a8 8 0 0 1-8-8V28a8 8 0 0 1 8-8z"/><path className="ink" d="M44 42h84M44 58h108"/><path className="stamp" d="M126 78l8 8 18-18"/></svg>
           <h3>Ask for a fair change</h3><p>Send a ready message, or practise the conversation first.</p></li>
-      </ol></section>
+      </ol></section></Story>
+
+    <div className="cost"><ExitSlider terms={example.money_terms}/></div>
+    <Tongues lang={lang} setLang={setLang}/>
 
     <section className="check" id="check">
       <div className="about"><h2>Check your agreement</h2>

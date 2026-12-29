@@ -40,14 +40,16 @@ export function Balance({rows, kind}) {
   if (!rows?.length) return null;
   const party = parties[kind], Party = party[0].toUpperCase() + party.slice(1);
   const you = rows.filter(r => r.favours === "you").length, other = rows.filter(r => r.favours === "other").length;
+  // One block in the pan for each term that favours that side.
+  const blocks = (n, x) => Array.from({length: n}, (_, i) => <rect key={i} className="block" x={x - 19 + i % 2 * 20} y={60 - Math.floor(i / 2) * 13} width="18" height="11" rx="2"/>);
   const tilt = (other - you) / rows.length * 11;
   return <section className="balance" id="favours">
     <div className="weigh"><h2>{other > you ? `${other} of ${rows.length} terms favour the ${party}` : you > other ? `${you} of ${rows.length} terms favour you` : "These terms are evenly balanced"}</h2>
-      <svg viewBox="0 0 300 130" role="img" aria-label={`Scale: ${you} for you, ${other} for the ${party}`}>
-        <path d="M150 34V118M112 120H188"/>
+      <svg viewBox="0 0 300 150" role="img" aria-label={`Scale: ${you} for you, ${other} for the ${party}`}>
+        <path d="M150 34V140M108 142H192"/>
         <g className="beam" style={{"--tilt": tilt + "deg"}}><path d="M40 34H260"/><circle cx="150" cy="34" r="6"/>
-          <g className="pan"><path d="M40 34L18 74H62Z"/><text x="40" y="96">You</text></g>
-          <g className="pan right"><path d="M260 34L238 74H282Z"/><text x="260" y="96">{Party}</text></g></g>
+          <g className="pan"><path d="M40 34L8 74M40 34L72 74"/>{blocks(you, 40)}<path className="tray" d="M2 74H78Q70 90 40 90T2 74Z"/><text x="40" y="112">You</text></g>
+          <g className="pan right"><path d="M260 34L228 74M260 34L292 74"/>{blocks(other, 260)}<path className="tray" d="M222 74H298Q290 90 260 90T222 74Z"/><text x="260" y="112">{Party}</text></g></g>
       </svg></div>
     <table><thead><tr><th scope="col">Term</th><th scope="col">You</th><th scope="col">{Party}</th></tr></thead>
       <tbody>{rows.map((r, i) => <tr key={i}><th scope="row">{r.topic}<details><summary>Page {r.page}</summary>{r.quote}</details></th>
