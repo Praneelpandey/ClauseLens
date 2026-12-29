@@ -118,14 +118,14 @@ function App(){
      catch { E("This browser couldn’t save the report. It’s available until you reload."); }
    }catch(e){E(e.message)}finally{setProgress(null);B(false)}
  }
- function selectTool(name){setCall(null);T(name);E("");O("");S({base_amount:demo?12000:"",escalation_pct:demo?8:0,lock_in_months:demo?6:"",months_stayed:demo?4:"",security_deposit:demo?30000:"",deposit_forfeited:demo,remaining_rent_payable:false,recipient:"Agreement issuer",tone:"Polite",event_type:"Notice deadline",date:""});}
+ function selectTool(name){setCall(null);T(name);E("");O("");S({base_amount:demo?12000:"",escalation_pct:demo?8:0,lock_in_months:demo?6:"",escalation_every_months:12,months_stayed:demo?4:"",security_deposit:demo?30000:"",deposit_forfeited:demo,remaining_rent_payable:false,recipient:"Agreement issuer",tone:"Polite",event_type:"Notice deadline",date:""});}
  async function act(e){e.preventDefault();E("");B(true);O("");try{
- const v={...fields};if(!v.date)delete v.date;for(const k of ["base_amount","escalation_pct","lock_in_months","months_stayed","security_deposit"]){
+ const v={...fields};if(!v.date)delete v.date;for(const k of ["base_amount","escalation_pct","lock_in_months","months_stayed","security_deposit","escalation_every_months"]){
    if(v[k]==="")delete v[k];else v[k]=Number(v[k]);
  }
  const result=await post("/api/action",{headers:{"Content-Type":"application/json"},body:JSON.stringify({...v,clauses:report.clauses,sample:demo,action:actions[tool]})});O(result.text);
  }catch(e){E(e.message)}finally{B(false)}}
- const field=(label,key,type="text",min,max,required=true)=><label>{label}<input required={required} type={type} min={min} max={max} step={type==="number"?(["lock_in_months","months_stayed"].includes(key)?1:0.01):undefined} value={fields[key]??""} onChange={e=>{O("");S({...fields,[key]:e.target.value})}}/></label>;
+ const field=(label,key,type="text",min,max,required=true)=><label>{label}<input required={required} type={type} min={min} max={max} step={type==="number"?(["lock_in_months","months_stayed","escalation_every_months"].includes(key)?1:0.01):undefined} value={fields[key]??""} onChange={e=>{O("");S({...fields,[key]:e.target.value})}}/></label>;
  const check=(label,key)=><label style={{display:"block"}}><input type="checkbox" style={{width:"auto",marginRight:8}} checked={fields[key]} onChange={e=>{O("");S({...fields,[key]:e.target.checked})}}/>{label}</label>;
  const risk=report?Math.min(100,report.clauses.reduce((n,c)=>n+({High:35,Medium:15,Low:5}[c.risk_level]),0)):0;
  return <><header><div className="brand"><span className="mark">⌕</span> ClauseLens</div><span className="headtag">Agreement review</span></header><main>
@@ -148,7 +148,7 @@ function App(){
    <button className="primary" disabled={busy||!question.trim()}>{busy&&!tool?"Working...":"Ask Gemma"}</button>
  </form>
  <hr/><h2>Take action</h2>{Object.keys(actions).map(a=><button className="tool" disabled={busy} key={a} onClick={()=>selectTool(a)}>{a} <span>↗</span></button>)}
- {tool&&<form onSubmit={act}><h3>{tool}</h3>{tool==="Cost calculator"&&<>{field("Monthly amount (₹)","base_amount","number",0,1e10)}{field("Annual increase (%)","escalation_pct","number",0,100)}{field("Lock-in (months)","lock_in_months","number",1,120)}
+ {tool&&<form onSubmit={act}><h3>{tool}</h3>{tool==="Cost calculator"&&<>{field("Monthly amount (₹)","base_amount","number",0,1e10)}{field("Rent increase (%)","escalation_pct","number",0,100)}{field("Increase every (months)","escalation_every_months","number",1,120)}{field("Lock-in (months)","lock_in_months","number",1,120)}
  {field("Months stayed (blank for full term)","months_stayed","number",0,120,false)}
  {field("Security deposit (₹, if known)","security_deposit","number",0,1e10,false)}
  {check("Deposit forfeited on early exit","deposit_forfeited")}

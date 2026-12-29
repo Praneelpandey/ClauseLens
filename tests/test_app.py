@@ -57,7 +57,7 @@ class OfflineTests(unittest.TestCase):
         report = dict(clauses=[clause((1, '"rent" - 12000'), (2, "invented"), (2, "deposit"))])
         pages = {"one": "“RENT”  —\n１２０００", "two": "Deposit"}
         self.generate.side_effect = lambda model, contents, **kw: reply(
-            pages[contents[1].inline_data.data.decode()] if model == app.VISION else json.dumps(report))
+            pages[contents[1].inline_data.data.decode()] if isinstance(contents, list) else json.dumps(report))
         data = self.audit(["one", "two"]).json()
         self.assertEqual(data["dropped_evidence"], 1)
         self.assertEqual([e["page"] for e in data["clauses"][0]["evidence"]], [1, 2])
@@ -65,29 +65,30 @@ class OfflineTests(unittest.TestCase):
 
     def test_one_page_downgrade_and_empty_clause_removal(self):
         report = dict(clauses=[clause((1, "A"), (1, "B"), (2, "C")), clause((1, "missing"), (0, "A"), (1, ""))])
-        self.generate.side_effect = [reply("A B"), reply(json.dumps(report))]
+        self.generate.side_effect = lambda contents, **kw: reply("A B" if isinstance(contents, list) else json.dumps(report))
         data = self.audit().json()
         self.assertEqual(data["dropped_evidence"], 4)
         self.assertEqual(len(data["clauses"]), 1)
         self.assertFalse(data["clauses"][0]["contradiction"])
 
     def test_prose_wrapped_json(self):
-        self.generate.side_effect = [reply("Page"), reply('Here is the report: ```json\n{"clauses":[]}\n``` Done.')]
+        self.generate.side_effect = lambda contents, **kw: reply(
+            "Page" if isinstance(contents, list) else 'Here is the report: ```json\n{"clauses":[]}\n``` Done.')
         self.assertEqual(self.audit().json()["clauses"], [])
-        self.assertEqual(self.generate.call_count, 2)
+        self.assertFalse(any("Correct the previous JSON" in c.kwargs["contents"] for c in self.generate.call_args_list))
 
     def test_validation_retries_once_with_error(self):
-        self.generate.side_effect = [reply("Page"), reply("{}"), reply("invalid")]
+        self.generate.side_effect = [reply("Page")] + [reply("{}")] * 4
         self.assertEqual(self.audit().status_code, 502)
         self.assertIn("Field required", self.generate.call_args.kwargs["contents"])
-        self.assertEqual(self.generate.call_count, 3)
+        self.assertEqual(self.generate.call_count, 5)
 
     def test_parallel_and_ordered(self):
         barrier = threading.Barrier(3, timeout=5)
         last = threading.Event()
 
         def respond(model, contents, **kwargs):
-            if model == app.AUDIT:
+            if isinstance(contents, str):
                 return reply('{"clauses":[]}')
             self.assertEqual(model, app.VISION)
             page = contents[1].inline_data.data.decode()
@@ -154,7 +155,7 @@ class OfflineTests(unittest.TestCase):
         self.assertIn("Could we clarify", data["text"])
 
     def test_audit_timings_and_stream(self):
-        self.generate.side_effect = [reply("Page"), reply('{"clauses":[]}'), reply('{"clauses":[]}')]
+        self.generate.side_effect = lambda contents, **kw: reply("Page" if isinstance(contents, list) else '{"clauses":[]}')
         report = self.audit().json()
         with patch.object(app, "page_images", return_value=[image("image")]):
             stream = self.http.post("/api/audit-stream", files={"files": ("lease.jpg", b"fake")},
@@ -162,7 +163,8 @@ class OfflineTests(unittest.TestCase):
         first, second, final = map(json.loads, stream.iter_lines())
         self.assertEqual([first["active"], second["active"]], ["Transcription", "Agreement review"])
         for data in [report, final]:
-            self.assertEqual([s["model"] for s in data["stages"]], [app.VISION, app.AUDIT])
+            self.assertEqual(data["stages"][0]["model"], app.VISION)
+            self.assertIn(data["stages"][1]["model"], (app.AUDIT, app.VISION))
             for stage in data["stages"]:
                 self.assertGreaterEqual(stage["seconds"], 0)
 
@@ -210,25 +212,106 @@ class OfflineTests(unittest.TestCase):
             self.assertEqual(self.ask().status_code, 200)
         self.assertEqual(self.sleep.call_count, 6)
 
-    def test_503_then_success_and_both_fallbacks(self):
-        self.generate.side_effect = [busy(), reply("Page"), busy(), reply('{"clauses":[]}')]
+    def test_single_503_recovers_on_preferred_model(self):
+        page = iter([busy(), reply("Page")])
+        primary = iter([busy(), reply('{"clauses":[]}')])
+
+        def respond(model, contents, **kwargs):
+            if isinstance(contents, str) and model == app.VISION:
+                return reply("{}")
+            result = next(page if isinstance(contents, list) else primary)
+            if isinstance(result, Exception):
+                raise result
+            return result
+
+        self.generate.side_effect = respond
         data = self.audit().json()
         self.assertEqual([s["model"] for s in data["stages"]], [app.VISION, app.AUDIT])
-        self.generate.reset_mock()
-        self.generate.side_effect = [busy()]*3 + [reply("New")] + [busy()]*5 + [reply('{"clauses":[]}')]
-        data = self.audit(["new"]).json()
-        self.assertEqual([s["model"] for s in data["stages"]], [app.AUDIT, app.VISION])
-        self.assertEqual([c.kwargs["model"] for c in self.generate.call_args_list],
-                         [app.VISION]*3 + [app.AUDIT]*4 + [app.VISION]*3)
         for call in self.generate.call_args_list:
             config = call.kwargs["config"]
             self.assertEqual(config["thinking_config"], {"thinking_level": "minimal"})
             app.types.GenerateContentConfig(**config)
 
+    def test_page_retries_26b_before_last_resort(self):
+        for failures, winner in [(11, app.VISION), (12, app.AUDIT)]:
+            with self.subTest(failures=failures):
+                self.generate.reset_mock()
+                self.sleep.reset_mock()
+                page = iter([busy()] * failures + [reply("Page")])
+
+                def respond(contents, **kwargs):
+                    if isinstance(contents, str):
+                        return reply('{"clauses":[]}')
+                    result = next(page)
+                    if isinstance(result, Exception):
+                        raise result
+                    return result
+
+                self.generate.side_effect = respond
+                data = self.audit([str(failures)]).json()
+                self.assertEqual(data["stages"][0]["page_models"], [winner])
+                self.assertEqual([call.kwargs["model"] for call in self.generate.call_args_list
+                                  if isinstance(call.kwargs["contents"], list)], [app.VISION] * failures + [winner])
+                self.assertEqual(self.sleep.call_count, 11)
+                self.assertTrue(all(0 < call.args[0] <= 4 for call in self.sleep.call_args_list))
+
+    def test_slow_primary_returns_hedge_without_waiting_for_primary(self):
+        release = threading.Event()
+        entered = threading.Event()
+        prompts = {}
+
+        def respond(model, contents, **kwargs):
+            if isinstance(contents, list):
+                return reply("Page")
+            prompts[model] = contents
+            if model == app.AUDIT:
+                entered.set()
+                if not release.wait(3):
+                    raise AssertionError("Response waited for the losing request")
+            else:
+                self.assertTrue(entered.wait(1))
+            return reply('{"clauses":[]}')
+
+        self.generate.side_effect = respond
+        try:
+            started = app.time.monotonic()
+            data = self.audit().json()
+            self.assertLess(app.time.monotonic() - started, 2)
+            self.assertEqual(data["stages"][-1]["model"], app.VISION)
+            self.assertEqual(prompts[app.AUDIT], prompts[app.VISION])
+        finally:
+            release.set()
+
+    def test_invalid_26b_report_cannot_win(self):
+        attempts = []
+        repaired = threading.Event()
+
+        def respond(model, contents, **kwargs):
+            if isinstance(contents, list):
+                return reply("Page")
+            attempts.append(model)
+            if model == app.AUDIT:
+                if attempts.count(model) <= 2:
+                    raise busy()
+                self.assertTrue(repaired.wait(2))
+                return reply('{"clauses":[]}')
+            if "Correct the previous JSON" in contents:
+                repaired.set()
+            return reply("{}")
+
+        self.generate.side_effect = respond
+        with patch.object(app.random, "uniform", return_value=0):
+            data = self.audit().json()
+        self.assertEqual(attempts.count(app.AUDIT), 3)
+        self.assertEqual(attempts.count(app.VISION), 2)
+        self.assertEqual(data["stages"][-1]["model"], app.AUDIT)
+
     def test_schema_downgrade_keeps_json_and_validation(self):
         for code in (400, 504):
-            self.generate.side_effect = [reply("Page"), busy(code), reply("{}"), reply('{"clauses":[]}')]
-            self.assertEqual(self.audit([str(code)]).status_code, 200)
+            self.generate.side_effect = [busy(code), reply("{}"), reply('{"clauses":[]}')]
+            result, _ = app.report_candidate(app.client(), app.AUDIT, "Review",
+                app.time.monotonic() + 30, threading.Event())
+            self.assertEqual(result.clauses, [])
             configs = [c.kwargs["config"] for c in self.generate.call_args_list[-3:]]
             self.assertEqual(configs[0]["response_json_schema"], app.Report.model_json_schema())
             for config in configs:
@@ -237,11 +320,24 @@ class OfflineTests(unittest.TestCase):
             for config in configs[1:]:
                 self.assertNotIn("response_json_schema", config)
 
+    def test_26b_uses_json_only_on_retry_and_repair(self):
+        self.generate.side_effect = [busy(), reply("{}"), reply('{"clauses":[]}')]
+        with patch.object(app.random, "uniform", return_value=0):
+            result, model = app.report_candidate(app.client(), app.VISION, "Review",
+                app.time.monotonic() + 30, threading.Event())
+        self.assertEqual((result.clauses, model), ([], app.VISION))
+        for call in self.generate.call_args_list:
+            self.assertEqual(call.kwargs["config"]["response_mime_type"], "application/json")
+            self.assertNotIn("response_json_schema", call.kwargs["config"])
+
     def test_failed_audit_reuses_transcript(self):
-        self.generate.side_effect = [reply("Page")] + [busy()]*6 + [reply('{"clauses":[]}')]
-        self.assertEqual(self.audit().status_code, 503)
+        self.generate.side_effect = [reply("Page")] + [busy()]*12
+        with patch.object(app.random, "uniform", return_value=0):
+            self.assertEqual(self.audit().status_code, 503)
+        self.assertEqual(self.generate.call_count, 13)
+        self.generate.side_effect = lambda contents, **kw: reply('{"clauses":[]}')
         self.assertEqual(self.audit().json()["pages"], ["Page"])
-        self.assertEqual(self.generate.call_count, 8)
+        self.assertEqual(sum(isinstance(c.kwargs["contents"], list) for c in self.generate.call_args_list), 1)
 
     def test_budget_limits_call_and_backoff(self):
         self.generate.side_effect = busy()
@@ -263,3 +359,13 @@ class OfflineTests(unittest.TestCase):
         self.generate.assert_not_called()
         self.generate.return_value = tool(payload["action"], base_amount=100, lock_in_months=4, escalation_pct=0)
         self.assertEqual(self.http.post("/api/action", json=payload).status_code, 502)
+
+
+class EscalationPeriodTest(unittest.TestCase):
+    def test_half_yearly_increase(self):
+        result = app.calculate_hidden_costs(12000, 10, 11, 4, 30000, True, True, escalation_every_months=6)
+        self.assertIn("\u20b990,000.00", result)
+        self.assertIn("\u20b9168,000.00", result)
+        self.assertIn("every 6 months", result)
+
+
