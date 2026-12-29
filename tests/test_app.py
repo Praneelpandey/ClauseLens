@@ -1,4 +1,4 @@
-﻿import json
+import json
 import threading
 import unittest
 from types import SimpleNamespace as Obj
@@ -34,7 +34,7 @@ def clause(*evidence):
                 evidence=[dict(page=p, quote=q) for p, q in evidence])
 
 
-class OfflineTests(unittest.TestCase):
+class FakeGemma(unittest.TestCase):
     def setUp(self):
         app.transcripts.clear()
         self.sleep = self.enterContext(patch.object(app.time, "sleep"))
@@ -53,6 +53,8 @@ class OfflineTests(unittest.TestCase):
         return self.http.post("/api/ask", json=dict(question="What will four months cost?",
                               clauses=[], pages=["Monthly rent 12000"], **extra))
 
+
+class OfflineTests(FakeGemma):
     def test_bad_quote_drops_only_that_evidence(self):
         report = dict(clauses=[clause((1, '"rent" - 12000'), (2, "invented"), (2, "deposit"))])
         pages = {"one": "“RENT”  —\n１２０００", "two": "Deposit"}
@@ -359,6 +361,52 @@ class OfflineTests(unittest.TestCase):
         self.generate.assert_not_called()
         self.generate.return_value = tool(payload["action"], base_amount=100, lock_in_months=4, escalation_pct=0)
         self.assertEqual(self.http.post("/api/action", json=payload).status_code, 502)
+
+
+class RedThreadTests(FakeGemma):
+    PAGE = json.dumps([{"box_2d": [100, 50, 150, 900], "text": "1. Rent is INR 12,000."},
+                       {"box_2d": [200, 50, 260, 900], "text": "2. Deposit of INR 30,000 is refundable."}])
+
+    def run_audit(self, terms, page=None):
+        report = dict(clauses=[clause((1, "deposit of INR 30,000"))], money_terms=terms)
+        self.generate.side_effect = lambda contents, **kw: reply(
+            (page or self.PAGE) if isinstance(contents, list) else json.dumps(report))
+        return self.audit().json()
+
+    def test_quotes_get_positions(self):
+        data = self.run_audit(None)
+        self.assertEqual(data["marks"], [[{"page": 1, "box": [200, 50, 260, 900]}]])
+        self.assertEqual(data["pages"], ["1. Rent is INR 12,000.\n\n2. Deposit of INR 30,000 is refundable."])
+
+    def test_page_survives_a_long_busy_spell(self):
+        failures = [busy()] * 13
+        self.generate.side_effect = lambda model, contents, **kw: (
+            reply('{"clauses":[]}') if isinstance(contents, str) else self.next_page(failures))
+        self.assertEqual(self.audit().status_code, 200)
+        self.assertEqual(failures, [])
+
+    def next_page(self, failures):
+        if failures:
+            raise failures.pop()
+        return reply(self.PAGE)
+
+    def test_unusable_positions_keep_the_text(self):
+        page = self.PAGE.replace("[200, 50, 260, 900]", "[900, 50, 200, 5000]")
+        self.assertIsNone(self.run_audit(None, page)["marks"][0][0]["box"])
+
+    def test_truncated_json_keeps_the_text(self):
+        self.assertIn("Deposit of INR 30,000", self.run_audit(None, self.PAGE[:-1])["pages"][0])
+
+    def test_money_terms_must_be_in_the_agreement(self):
+        self.assertEqual(self.run_audit(dict(monthly_rent=12000, lock_in_months=11, security_deposit=30000))
+                         ["money_terms"]["security_deposit"], 30000)
+        self.assertIsNone(self.run_audit(dict(monthly_rent=99999, lock_in_months=11))["money_terms"])
+        self.assertIsNone(self.run_audit(dict(monthly_rent=12000, lock_in_months=11, security_deposit=55555))
+                          ["money_terms"]["security_deposit"])
+
+    def test_bad_money_terms_do_not_fail_the_report(self):
+        data = self.run_audit(dict(monthly_rent="lots"))
+        self.assertIsNone(data["money_terms"]); self.assertEqual(len(data["clauses"]), 1)
 
 
 class EscalationPeriodTest(unittest.TestCase):

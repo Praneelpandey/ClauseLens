@@ -9,7 +9,7 @@ const copy = {
 };
 export function sample(language){
  const [a,b,c,d]=copy[language];
- return {pages,clauses:[
+ return {pages,money_terms:{monthly_rent:12000,security_deposit:30000,lock_in_months:6,escalation_pct:8,escalation_every_months:12,deposit_forfeited_on_early_exit:true,remaining_rent_payable_on_early_exit:false},clauses:[
  {clause_id:"2 / 4",category:"Deposit",risk_level:"High",financial_exposure_inr:30000,contradiction:true,plain_language_summary:a,suggested_redline:b,evidence:[{page:1,quote:pages[0].split("\n")[3].slice(3)},{page:2,quote:pages[1].split("\n")[2].slice(3)}]},
  {clause_id:"5",category:"Notice period",risk_level:"Medium",financial_exposure_inr:null,contradiction:false,plain_language_summary:c,suggested_redline:d,evidence:[{page:2,quote:pages[1].split("\n")[3].slice(3)}]}
  ]};

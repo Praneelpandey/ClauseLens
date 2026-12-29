@@ -1,9 +1,15 @@
 import React,{useState} from "react";
 import {createRoot} from "react-dom/client";
 import {sample} from "./sample";
+import {Board} from "./board";
+import {ExitSlider} from "./exit";
+import "@fontsource-variable/anek-latin/standard.css";
+import "@fontsource-variable/anek-gujarati/wght.css";
+import "@fontsource-variable/anek-devanagari/wght.css";
 import "./style.css";
 
 const actions={"Cost calculator":"calculate_hidden_costs","Redline document":"generate_redline_document","Negotiation email":"draft_negotiation_email","Deadline reminder":"create_deadline_alert"};
+const levels=["High","Medium","Low"];
 const money=n=>new Intl.NumberFormat("en-IN",{style:"currency",currency:"INR",maximumFractionDigits:0}).format(n);
 async function post(path,options){
  const response=await fetch(path,{method:"POST",...options});
@@ -53,7 +59,7 @@ async function review(body, update) {
       const event = JSON.parse(line);
       if (event.detail) throw Error(event.detail);
       if (event.pages) return event;
-      update({...event, started:performance.now()});
+      update(old => ({...old, ...event, started:performance.now()}));
     }
   }
 }
@@ -65,9 +71,9 @@ function Stages({data}) {
     const timer = setInterval(() => tick(performance.now()), 250);
     return () => clearInterval(timer);
   }, [data]);
-  return <div className="fine">
-    {data?.stages?.map(s=><div key={s.stage}>{s.stage} · {s.model} · {s.seconds}s</div>)}
-    {data?.active && <div>{data.active}{data.model && " · "+data.model} · {Math.max(0,(now-data.started)/1000).toFixed(1)}s</div>}
+  return <div className="quiet">
+    {data?.stages?.map(s=><div key={s.stage}>{s.stage} took {s.seconds}s with {s.model}</div>)}
+    {data?.active && data.model && <div>{data.model} has been working for {Math.max(0,(now-data.started)/1000).toFixed(0)}s</div>}
   </div>;
 }
 
@@ -88,7 +94,7 @@ function App(){
    L(saved.lang);K(saved.kind);show({...saved,restored:true},false);
  }
  const [progress,setProgress]=useState(null);
- const [files,setFiles]=useState([]),[lang,L]=useState("English"),[kind,K]=useState("Rental"),[report,R]=useState(null),[demo,D]=useState(false),[busy,B]=useState(false),[err,E]=useState(""),[filter,F]=useState("All"),[tool,T]=useState(""),[out,O]=useState("");
+ const [files,setFiles]=useState([]),[lang,L]=useState("English"),[kind,K]=useState("Rental"),[report,R]=useState(null),[demo,D]=useState(false),[busy,B]=useState(false),[err,E]=useState(""),[filter,F]=useState("All"),[pick,P]=useState(0),[tool,T]=useState(""),[out,O]=useState("");
  const [fields,S]=useState({});
  const [question,setQuestion]=useState(""),[date,setDate]=useState(""),[call,setCall]=useState(null);
  async function ask(e){
@@ -102,7 +108,7 @@ function App(){
  const resultName=call?.name??actions[tool];
  const calendar=resultName==="create_deadline_alert";
  function add(list){if(busy)return;const added=Array.from(list);setFiles(old=>[...old,...added]);E("")}
- function show(report,isDemo){setQuestion("");setDate("");setCall(null);R(report);D(isDemo);F("All");T("");O("");E("");window.scrollTo(0,0)}
+ function show(report,isDemo){setQuestion("");setDate("");setCall(null);R(report);D(isDemo);F("All");P(report?Math.max(0,report.clauses.findIndex(c=>c.contradiction)):0);T("");O("");E("");window.scrollTo(0,0)}
  async function audit(){
    B(true);E("");
    try{
@@ -115,7 +121,10 @@ function App(){
      show(result,false);
      setSaved(result);
      try { localStorage.setItem(liveKey,JSON.stringify(result)); }
-     catch { E("This browser couldn’t save the report. It’s available until you reload."); }
+     catch {
+       try { localStorage.setItem(liveKey,JSON.stringify({...result,page_images:null})); }
+       catch { E("This browser couldn’t save the report. It’s available until you reload."); }
+     }
    }catch(e){E(e.message)}finally{setProgress(null);B(false)}
  }
  function selectTool(name){setCall(null);T(name);E("");O("");S({base_amount:demo?12000:"",escalation_pct:demo?8:0,lock_in_months:demo?6:"",escalation_every_months:12,months_stayed:demo?4:"",security_deposit:demo?30000:"",deposit_forfeited:demo,remaining_rent_payable:false,recipient:"Agreement issuer",tone:"Polite",event_type:"Notice deadline",date:""});}
@@ -127,34 +136,71 @@ function App(){
  }catch(e){E(e.message)}finally{B(false)}}
  const field=(label,key,type="text",min,max,required=true)=><label>{label}<input required={required} type={type} min={min} max={max} step={type==="number"?(["lock_in_months","months_stayed","escalation_every_months"].includes(key)?1:0.01):undefined} value={fields[key]??""} onChange={e=>{O("");S({...fields,[key]:e.target.value})}}/></label>;
  const check=(label,key)=><label style={{display:"block"}}><input type="checkbox" style={{width:"auto",marginRight:8}} checked={fields[key]} onChange={e=>{O("");S({...fields,[key]:e.target.checked})}}/>{label}</label>;
- const risk=report?Math.min(100,report.clauses.reduce((n,c)=>n+({High:35,Medium:15,Low:5}[c.risk_level]),0)):0;
- return <><header><div className="brand"><span className="mark">⌕</span> ClauseLens</div><span className="headtag">Agreement review</span></header><main>
- {!report?<><section className="hero"><small>CONTRACT WORKSPACE</small><h1>Review an agreement</h1><p>Find the terms that affect your money, deadlines and commitments.</p></section>
- <div className="grid"><section className="card"><h2>Add your agreement</h2><p className="sub">Upload pages in reading order. Select a PDF or add photos from your phone.</p><div className="drop" onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();add(e.dataTransfer.files)}}><div className="doc">▤</div><strong>Drop your agreement here</strong><span>PDF, JPG, PNG or WebP · 20 pages · 12 MB total</span><div className="row"><label className="pick">Choose files<input type="file" multiple accept="application/pdf,image/png,image/jpeg,image/webp" onChange={e=>{add(e.target.files);e.target.value=""}}/></label><label className="pick soft">Take photo<input type="file" accept="image/*" capture="environment" onChange={e=>{add(e.target.files);e.target.value=""}}/></label></div></div>
- {files.map((f,i)=><div key={i} className="file">{i+1}. {f.name}<button disabled={busy} aria-label={"Remove "+f.name} onClick={()=>setFiles(files.filter((_,j)=>j!==i))}>×</button></div>)}
- <div className="controls"><label>Agreement type<select disabled={busy} value={kind} onChange={e=>K(e.target.value)}>{["Rental","Offer letter","Loan"].map(option)}</select></label><label>Review language<select disabled={busy} value={lang} onChange={e=>L(e.target.value)}>{["English","Hindi","Gujarati"].map(option)}</select></label></div>
- <button className="primary" disabled={!files.length||busy} onClick={audit}>{busy?"Reading and auditing pages…":"Run live audit →"}</button>{progress&&<Stages data={progress}/>}<p className="fine">Live review sends your selected pages to Google’s Gemini API. This browser saves the latest live report, including extracted pages.</p>
- {saved&&<button disabled={busy} onClick={restore}>Show last live result · {new Date(saved.produced_at).toLocaleString()}</button>}</section>
- <aside className="sample"><small>SAMPLE AGREEMENT</small><div className="paper"><i>RESIDENTIAL LEASE</i><b>Rental agreement</b><span/><span/><em>Security deposit · ₹30,000</em><span/></div><h2>Try a two-page lease</h2><p>See how a deposit promise on page one changes in the fine print on page two.</p><button disabled={busy} onClick={()=>show(sample(lang),true)}>Open sample review ↗</button><p className="fine">Prewritten example · works without an API key</p></aside></div></>:
- <><button className="back" disabled={busy} onClick={()=>show(null,false)}>← New review</button><section className="hero"><small>{demo?"SAMPLE AGREEMENT":report.restored?"SAVED LIVE AUDIT":"LIVE AUDIT"} · {lang.toUpperCase()}</small><h1>{demo?"Residential lease":kind+" agreement"}</h1><p>{report.pages.length} pages reviewed · {report.clauses.length} flagged terms · {report.clauses.filter(c=>c.contradiction).length} cross-page conflicts</p>
- {!demo&&<><p className="fine">Produced {new Date(report.produced_at).toLocaleString()}</p><Stages data={report}/></>}{!demo&&<p className="fine">Unmatched quotes removed: {report.dropped_evidence}</p>}</section>
- <div className="grid"><section><div className="filters">{["All","High","Medium","Low"].map(x=><button key={x} aria-pressed={filter===x} onClick={()=>F(x)}>{x}</button>)}</div>{report.clauses.filter(c=>filter==="All"||filter===c.risk_level).map((c,i)=><article className="card finding" key={i}><small className={c.risk_level}>{c.risk_level} risk</small> <small>Clause {c.clause_id}</small><h2>{c.category}</h2><p>{c.plain_language_summary}</p>{c.financial_exposure_inr!=null&&<strong>Potential exposure · {money(c.financial_exposure_inr)}</strong>}<details open={c.contradiction}><summary>{c.contradiction?"Cross-page conflict":"Source evidence"}</summary>{c.evidence.map((v,j)=><blockquote key={j}><b>Page {v.page}</b> {v.quote}</blockquote>)}</details><details><summary>Suggested redline</summary><p>{c.suggested_redline}</p></details></article>)}{!report.clauses.some(c=>filter==="All"||filter===c.risk_level)&&<p>No findings for this filter.</p>}<details className="card"><summary>Read extracted pages</summary>{report.pages.map((p,i)=><section key={i}><h3>Page {i+1}</h3><pre>{p}</pre></section>)}</details></section>
- <aside><section className="card"><small>REVIEW SCORE</small><h2>{risk} / 100</h2><p className="fine">Priority indicator. High findings add 35 points, medium 15 and low 5, capped at 100.</p><hr/>
- <form onSubmit={ask}>
-   <h2>Ask ClauseLens</h2>
-   {demo&&<p className="fine">Asking Gemma sends this sample and your request to the live API. The buttons below work offline.</p>}
-   <label>Request<input required disabled={busy} maxLength={1000} placeholder="Draft a firm email to my landlord" value={question} onChange={e=>{setQuestion(e.target.value);if(call)O("")}}/></label>
-   <label>Confirm date for reminders only<input type="date" disabled={busy} value={date} onChange={e=>{setDate(e.target.value);if(call)O("")}}/></label>
-   <button className="primary" disabled={busy||!question.trim()}>{busy&&!tool?"Working...":"Ask Gemma"}</button>
- </form>
- <hr/><h2>Take action</h2>{Object.keys(actions).map(a=><button className="tool" disabled={busy} key={a} onClick={()=>selectTool(a)}>{a} <span>↗</span></button>)}
+ const count=level=>report.clauses.filter(c=>c.risk_level===level).length;
+ const conflicts=report?.clauses.filter(c=>c.contradiction).length;
+ const c=report?.clauses[pick];
+ const order=report?report.clauses.map((c,i)=>[c,i]).filter(([c])=>filter==="All"||filter===c.risk_level).sort(([a],[b])=>b.contradiction-a.contradiction||levels.indexOf(a.risk_level)-levels.indexOf(b.risk_level)):[];
+ const hero=React.useMemo(()=>sample("English"),[]);
+ const header=<header><button className="brand" disabled={busy} onClick={()=>show(null,false)}>Clause<svg viewBox="0 0 34 14" aria-hidden="true"><path d="M3 5C12 15 22 15 31 5"/><circle cx="3" cy="5" r="3"/><circle cx="31" cy="5" r="3"/></svg>Lens</button>{report&&<button onClick={()=>show(null,false)} disabled={busy}>Check another</button>}</header>;
+ const problem=err&&<div className="error" role="alert">{err}</div>;
+
+ if(progress)return <>{header}<main className="working" aria-busy="true">
+   <h1>{progress.active==="Agreement review"?"Comparing every clause with every other clause":progress.active==="Transcription"?"Reading your pages":progress.active}</h1>
+   <p>{progress.active==="Agreement review"?"Each box is a clause Gemma found on your page.":"This usually takes one to two minutes. Keep this tab open."}</p>
+   {progress.page_images&&<Board images={progress.page_images} pages={progress.page_images.map(()=>"")} regions={progress.page_regions} reading/>}
+   <Stages data={progress}/></main></>;
+
+ if(!report)return <>{header}<main className="start">
+   <section className="intro"><div>
+     <h1>Page 1 promises. Page 2 takes it back.</h1>
+     <p className="lead">Photograph your rent agreement, offer letter or loan. ClauseLens ties together the clauses that contradict each other and shows what they could cost you.</p>
+     <div className="drop" onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();add(e.dataTransfer.files)}}>
+       <div className="row"><label className="pick primary">Take photo<input type="file" accept="image/*" capture="environment" onChange={e=>{add(e.target.files);e.target.value=""}}/></label><label className="pick">Choose files<input type="file" multiple accept="application/pdf,image/png,image/jpeg,image/webp" onChange={e=>{add(e.target.files);e.target.value=""}}/></label></div>
+       <p className="quiet">Add pages in reading order. PDF or photos, up to 20 pages and 12 MB.</p>
+       {files.length>0&&<ol className="files">{files.map((f,i)=><li key={i}><span>{f.name}</span><button disabled={busy} aria-label={"Remove "+f.name} onClick={()=>setFiles(files.filter((_,j)=>j!==i))}>Remove</button></li>)}</ol>}
+       <div className="row"><label>Agreement<select disabled={busy} value={kind} onChange={e=>K(e.target.value)}>{["Rental","Offer letter","Loan"].map(option)}</select></label><label>Explain in<select disabled={busy} value={lang} onChange={e=>L(e.target.value)}>{[["English","English"],["Hindi","हिन्दी"],["Gujarati","ગુજરાતી"]].map(([v,t])=><option key={v} value={v}>{t}</option>)}</select></label></div>
+       <button className="primary go" disabled={!files.length||busy} onClick={audit}>Check my agreement</button>
+     </div>
+     {problem}
+     {saved&&<button className="link" onClick={restore}>Show last live result, from {new Date(saved.produced_at).toLocaleString()}</button>}
+     <p className="quiet">Your pages are sent to Google’s Gemini API and read by Gemma 4. The latest result is saved only in this browser. ClauseLens is not legal advice.</p>
+   </div>
+   <div className="example"><Board pages={hero.pages} clauses={hero.clauses} selected={0}/><p>A sample lease, written for this demo. <button className="link" onClick={()=>show(sample(lang),true)}>Open the sample</button></p></div></section>
+ </main></>;
+
+ return <>{header}<main>
+   <section className="verdict"><h1>{conflicts?`This agreement contradicts itself in ${conflicts} ${conflicts===1?"place":"places"}`:report.clauses.length?`${report.clauses.length} ${report.clauses.length===1?"term needs":"terms need"} your attention`:"No risky terms found"}</h1>
+     <p className="quiet">{demo?"Prewritten sample, not a live check.":(report.restored?"Saved live result from ":"Checked ")+new Date(report.produced_at).toLocaleString()+"."} {count("High")} high, {count("Medium")} medium and {count("Low")} low risk.</p></section>
+   <Board pages={report.pages} images={report.page_images} regions={report.page_regions} marks={report.marks} clauses={report.clauses} selected={pick} onSelect={P}/>
+   {problem}
+   {c&&<div className="findings">
+     <nav aria-label="Findings"><div className="filters">{["All",...levels].map(x=><button key={x} aria-pressed={filter===x} onClick={()=>F(x)}>{x}</button>)}</div>
+       <ul>{order.map(([c,i])=><li key={i}><button aria-current={pick===i||undefined} onClick={()=>P(i)}><span>{c.category}</span><small className={c.contradiction?"conflict":c.risk_level}>{c.contradiction?"Contradiction":c.risk_level+" risk"}</small></button></li>)}</ul>{!order.length&&<p className="quiet">No {filter.toLowerCase()} risk terms.</p>}</nav>
+     <article key={pick}>
+       <h2>{c.category}</h2><p className="lead">{c.plain_language_summary}</p>
+       {c.financial_exposure_inr>0&&<p className="stake">Amount involved: <strong>{money(c.financial_exposure_inr)}</strong></p>}
+       <div className="quotes" data-conflict={c.contradiction||undefined}>{c.evidence.map((v,j)=><blockquote key={j}><cite>Page {v.page} says</cite>{v.quote}</blockquote>)}</div>
+       <h3>Ask for this instead</h3><p>{c.suggested_redline}</p>
+     </article></div>}
+   {report.money_terms?.lock_in_months&&(demo||report.kind==="Rental")&&<ExitSlider terms={report.money_terms}/>}
+   <section className="act"><div>
+     <h2>Do something about it</h2>
+     <form onSubmit={ask}><label>Tell Gemma what you need<input required disabled={busy} maxLength={1000} placeholder="Write a firm email to my landlord in Gujarati" value={question} onChange={e=>{setQuestion(e.target.value);if(call)O("")}}/></label>
+       <details><summary>Add a date for a reminder</summary><label>Deadline<input type="date" disabled={busy} value={date} onChange={e=>{setDate(e.target.value);if(call)O("")}}/></label></details>
+       <button className="primary" disabled={busy||!question.trim()}>{busy&&!tool?"Gemma is choosing a tool":"Ask Gemma"}</button>{demo&&<p className="quiet">This sends the sample to the live API.</p>}</form>
+     <p className="or">Or choose a tool yourself</p>
+     <div className="tools">{Object.keys(actions).map(a=><button aria-pressed={tool===a} disabled={busy} key={a} onClick={()=>selectTool(a)}>{a}</button>)}</div>
+   </div><div>
  {tool&&<form onSubmit={act}><h3>{tool}</h3>{tool==="Cost calculator"&&<>{field("Monthly amount (₹)","base_amount","number",0,1e10)}{field("Rent increase (%)","escalation_pct","number",0,100)}{field("Increase every (months)","escalation_every_months","number",1,120)}{field("Lock-in (months)","lock_in_months","number",1,120)}
  {field("Months stayed (blank for full term)","months_stayed","number",0,120,false)}
  {field("Security deposit (₹, if known)","security_deposit","number",0,1e10,false)}
  {check("Deposit forfeited on early exit","deposit_forfeited")}
- {check("Remaining lock-in rent payable","remaining_rent_payable")}</>}{tool==="Negotiation email"&&<>{field("Recipient","recipient")}<label>Tone<select value={fields.tone} onChange={e=>{O("");S({...fields,tone:e.target.value})}}>{["Polite","Firm"].map(option)}</select></label></>}{tool==="Deadline reminder"&&<>{field("Event title","event_type")}{field("Deadline date","date","date")}</>}{tool==="Redline document"&&<p>Include all {report.clauses.length} flagged clauses.</p>}<button className="primary" disabled={busy}>{busy?"Working…":"Generate"}</button></form>}
- {out&&<div role="status">{call&&<pre>Gemma called {call.name}({JSON.stringify(call.args)})</pre>}{calendar?<p>Calendar reminder ready.</p>:<pre>{out}</pre>}<button onClick={()=>download(out,calendar?"deadline.ics":resultName==="generate_redline_document"?"redlines.md":"clauselens.txt",calendar?"text/calendar":"text/plain")}>Download {calendar?"calendar event":"result"} ↓</button></div>}</section></aside></div></>}
- {err&&<div className="error" role="alert">{err}</div>}</main></>
+ {check("Remaining lock-in rent payable","remaining_rent_payable")}</>}{tool==="Negotiation email"&&<>{field("Recipient","recipient")}<label>Tone<select value={fields.tone} onChange={e=>{O("");S({...fields,tone:e.target.value})}}>{["Polite","Firm"].map(option)}</select></label></>}{tool==="Deadline reminder"&&<>{field("Event title","event_type")}{field("Deadline date","date","date")}</>}{tool==="Redline document"&&<p>Include all {report.clauses.length} flagged clauses.</p>}<button className="primary" disabled={busy}>{busy?"Working":"Create"}</button></form>}
+ {out&&<div className="result" role="status">{call&&<p className="picked">Gemma chose <code>{call.name}</code><span>{Object.entries(call.args).filter(([,v])=>v!==null).map(([k,v])=>k.replaceAll("_"," ")+": "+v).join(", ")}</span></p>}{calendar?<p>Your calendar reminder is ready.</p>:<pre>{out}</pre>}<button onClick={()=>download(out,calendar?"deadline.ics":resultName==="generate_redline_document"?"redlines.md":"clauselens.txt",calendar?"text/calendar":"text/plain")}>Download {calendar?"calendar event":"result"}</button></div>}
+ {!tool&&!out&&<p className="empty">Your email, counter-proposal, cost breakdown or reminder will appear here.</p>}
+   </div></section>
+   <details className="how"><summary>How this was checked</summary>{!demo&&<><Stages data={report}/><p className="quiet">Every quote is matched against your page before it is shown. {report.dropped_evidence} did not match and {report.dropped_evidence===1?"was":"were"} removed.</p></>}{report.pages.map((p,i)=><section key={i}><h3>Page {i+1} as read</h3><pre>{p}</pre></section>)}</details>
+ </main></>;
 }
 function option(x){return <option key={x}>{x}</option>}
 createRoot(document.getElementById("root")).render(<App/>);
