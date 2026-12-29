@@ -1,29 +1,49 @@
 # ClauseLens
 
-A mobile-first React and FastAPI agreement reviewer for HACKCEMBER. Start with **Open sample review** for a two-page lease in English, Hindi or Gujarati. The sample uses clearly labelled fixture data. Uploaded agreements always use the hosted Gemma models.
+Review rental agreements, offer letters and loan documents in English, Hindi or Gujarati. ClauseLens highlights terms to check and suggests revisions. **This is not legal advice.** Compare findings with the original agreement before relying on them.
 
 ## Run on Windows
 
-From this directory, with Node 22.12+ and Python 3.11+ installed:
+Use Python 3.11+ and Node 22.12+. For a fresh checkout, run these setup commands in PowerShell from the project folder. Skip setup if the virtual environment and Node dependencies are already installed.
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 npm.cmd ci
+```
+
+Build the frontend before starting FastAPI so it can serve the built files.
+
+```powershell
 npm.cmd run build
-Copy-Item .env.example .env
 .\.venv\Scripts\python.exe -m uvicorn app:app --host 127.0.0.1 --port 8765
 ```
 
-Open http://127.0.0.1:8765. Add your key to the local .env file and restart the server for live uploads. The key stays on the backend. The server keeps document contents in request memory. Selected pages are sent to Google for live review.
+Open http://127.0.0.1:8765 and select **Open sample review**. The two-page lease and its findings are prewritten. The four manual actions work offline in the sample. **Ask Gemma** always needs network access and a server key, even on the sample.
 
-## Review flow
+For live use, set `GEMINI_API_KEY` or `GOOGLE_API_KEY` in the server environment or local `.env` and restart FastAPI. Live review sends page images and transcripts to Google's Gemini API. Asking a question sends the question, pages, findings and any confirmed date. Keep the key on the server.
 
-FastAPI rasterises PDFs and normalises photos. Gemma 4 26B transcribes each page. Gemma 4 31B receives all transcribed pages in one audit request with the agreement-specific fair-practice checklist. The API requests schema-constrained JSON and retries with the schema in the prompt if the provider rejects that configuration. Pydantic validates the result and the backend checks cited quotes against the transcript. Review indicators are heuristics, not legal findings.
+Run offline tests with `.\.venv\Scripts\python.exe -m unittest discover -s tests -v`. The tests mock model responses.
 
-In live mode, action buttons request native Gemma tool calls. Only the selected action and user-confirmed parameters are accepted. Demo actions use the same local implementations without a model call. The cost calculator assumes annual compounded escalation, starting after month 12. Calendar reminders use the user-confirmed date.
+## How Gemma 4 is used
 
-## Deployment
+- **Multimodal input** — The browser converts photos to JPEG with a maximum long side of 2,000 pixels. PDFs upload unchanged. FastAPI renders PDF pages and prepares JPEGs. `gemma-4-26b-a4b-it` transcribes each page, with up to three requests in parallel and page order preserved.
+- **Long context** — `gemma-4-31b-it` reviews all numbered transcripts together with a checklist for the agreement type. It can flag conflicting terms across pages. The server keeps a contradiction flag only when matching quotes survive on at least two pages.
+- **Structured output** — The audit requests JSON with a response schema and includes the schema in the prompt. If the schema configuration is rejected, the server can fall back to prompt-only formatting. Pydantic validates the report, with one correction attempt for invalid JSON or schema errors. The server drops quotes that fail a normalized substring check on the cited transcript and removes findings left without evidence.
+- **Function calling** — `gemma-4-26b-a4b-it` can select one tool in AUTO mode for a question or ask for clarification. Live manual actions request the selected tool in ANY mode and compare validated arguments with the form. Python calculates costs, formats redlines, drafts email or creates an ICS file. Requested Hindi or Gujarati email translations use the same 26B model. Reminders require a matching confirmed date. No email is sent or calendar event scheduled automatically.
 
-Deploy the FastAPI service with the built dist directory for a single origin. For a separate Vercel static frontend, use the Vite preset and configure a rewrite for /api/* to your deployed FastAPI origin. Keep API credentials on that service.
+## Early-exit example
 
+In the sample, open **Cost calculator** and select **Generate**. Leaving after four months at ₹12,000 per month costs ₹48,000 in rent. Assuming the six-month forfeiture clause applies, the deposit adds ₹30,000 for a total of ₹78,000. The sample does not specify remaining rent as payable.
+
+To test a different agreement, set the annual increase to 0%, lock-in to 11 months, stay to 4 months and deposit to ₹30,000. Check both early-exit charges. The seven remaining months add ₹84,000. Extra cost is ₹114,000 and total cost is ₹162,000.
+
+Rent compounds after each 12 months. Blank months stayed means the full term. Each checked charge applies only before the lock-in ends. A missing forfeited amount leaves the deposit loss, extra cost and total unknown. Refundable deposits, partial forfeitures and other fees are excluded. Check the assumptions against the pages, especially when terms conflict. AUTO extraction can miss or misread amounts.
+
+## Limits and timing
+
+Upload up to 20 pages and 12 MB total after browser processing. Use unlocked PDFs or browser-readable JPEG, PNG or WebP photos. The server rejects individual input images above 40 megapixels. Transcription can miss text, and matching a quote to a transcript cannot establish that the original was read correctly. The review score is a heuristic.
+
+`POST /api/audit` returns a `stages` array with stage names, model IDs and elapsed seconds. The UI uses `POST /api/audit-stream` for progress and shows the same timings on live reports. Transcription includes server page preparation. Agreement review includes report validation and quote checks. Browser preparation and upload time are separate.
+
+For a single-origin deployment, serve FastAPI with the built `dist` directory. A separate static frontend needs to proxy `/api/*` to FastAPI and support streaming for live progress.
